@@ -3,8 +3,28 @@
   if (window.__bpWsListenerInitialized) return;
   window.__bpWsListenerInitialized = true;
 
+  //const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws';
+  //const socket = new WebSocket(`${protocol}://${window.location.host}/ws/logs/`);
+
+
   const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws';
-  const socket = new WebSocket(`${protocol}://${window.location.host}/ws/logs/`);
+  let socket = null;
+  let reconnectAttempts = 0;
+
+  function connectSocket() {
+    socket = new WebSocket(`${protocol}://${window.location.host}/ws/logs/`);
+    socket.onmessage = handleMessage;
+    socket.onopen = () => {
+      console.log('[BantayPlaka] WebSocket connected.');
+      reconnectAttempts = 0;
+    };
+    socket.onclose = () => {
+      console.warn('[BantayPlaka] WebSocket disconnected. Reconnecting...');
+      const delay = Math.min(1000 * (2 ** reconnectAttempts), 15000);
+      reconnectAttempts += 1;
+      setTimeout(connectSocket, delay);
+    };
+  }
   const tbody = document.getElementById('live-log-body');
   const liveFrameState = {
     entry: { busy: false, pendingSrc: '' },
@@ -72,7 +92,7 @@
         <div class="flex items-start gap-3">
           <i class="fa fa-triangle-exclamation text-red-600 text-2xl mt-0.5"></i>
           <div class="flex-1">
-            <p class="text-red-700 font-bold text-lg leading-tight">${data.title || 'Blacklisted Vehicle Detected'}</p>
+            <p class="text-red-700 font-bold text-lg leading-tight">${data.title || 'Blocklisted Vehicle Detected'}</p>
             <p class="text-red-700 text-sm mt-1">${data.message || ''}</p>
           </div>
           <button id="close-blacklist-alert" class="text-red-500 hover:text-red-700">
@@ -91,6 +111,37 @@
       const current = document.getElementById('blacklist-alert-banner');
       if (current) current.remove();
     }, 9000);
+  }
+
+  function showUnrecognizedPlateAlert(data) {
+    const old = document.getElementById('unrecognized-plate-alert-banner');
+    if (old) old.remove();
+    const banner = document.createElement('div');
+    banner.id = 'unrecognized-plate-alert-banner';
+    banner.className = 'fixed top-4 right-4 z-[9999] w-[calc(100%-2rem)] max-w-sm rounded-xl border border-amber-300 bg-amber-50 shadow-lg';
+    const camera = data.camera_role === 'ENTRY_CAM' ? 'Entry' : data.camera_role === 'EXIT_CAM' ? 'Exit' : 'Camera';
+    const evidenceMessage = data.snapshot_url
+      ? 'Video and snapshot saved.'
+      : 'Video saved; evidence snapshot unavailable.';
+    banner.innerHTML = `
+      <div class="px-3 py-2.5">
+        <div class="flex items-start gap-3">
+          <i class="fa fa-triangle-exclamation text-amber-600 text-lg mt-0.5"></i>
+          <div class="flex-1">
+            <p class="text-amber-800 font-bold text-sm leading-tight">${escapeHtml(data.title || 'Plate Could Not Be Recognized')}</p>
+            <p class="text-amber-800 text-xs mt-1">${escapeHtml(camera)} camera detected a vehicle without a readable plate. ${escapeHtml(evidenceMessage)}</p>
+            ${data.snapshot_url ? `<img src="${escapeHtml(data.snapshot_url)}" alt="Unrecognized plate evidence" class="mt-2 max-h-20 max-w-36 rounded-lg border border-amber-200 object-cover">` : ''}
+            <a class="inline-block mt-2 text-xs font-semibold text-blue-700 hover:text-blue-800" href="${escapeHtml(data.alerts_url || '/logs/alerts/')}">Review alert and evidence &rarr;</a>
+          </div>
+          <button id="close-unrecognized-alert" class="text-amber-600 hover:text-amber-800" aria-label="Dismiss alert"><i class="fa fa-xmark text-lg"></i></button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(banner);
+    document.getElementById('close-unrecognized-alert')?.addEventListener('click', () => banner.remove());
+    window.setTimeout(() => {
+      if (banner.isConnected) banner.remove();
+    }, 7000);
   }
 
   function highlightRecentRows() {
@@ -159,11 +210,15 @@
     meta.textContent = `Latest detection: Plate ${data.plate_number} - ${data.timestamp}`;
   }
 
-  socket.onmessage = function (e) {
+  function handleMessage(e) {
     const data = JSON.parse(e.data);
 
     if (data.event_type === 'blacklist_alert') {
       showBlacklistAlert(data);
+      return;
+    }
+    if (data.event_type === 'unrecognized_plate_alert') {
+      showUnrecognizedPlateAlert(data);
       return;
     }
 
@@ -183,6 +238,8 @@
       return;
     }
 
+    if (!tbody) return;
+
     const typeBadge = data.entry_type === 'RESIDENT'
       ? '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-700">Resident</span>'
       : '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-700">Visitor</span>';
@@ -192,10 +249,15 @@
     const safePlate = escapeHtml(data.plate_number || '');
     const safeDisplayName = escapeHtml(data.display_name || '');
     const safeTimestamp = escapeHtml(data.timestamp || '');
+    const safeSnapshotUrl = escapeHtml(data.snapshot_url || '');
 
-    const blacklistCell = data.blacklist_tag
-      ? `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-red-100 text-red-700">${safeTag}</span>${data.blacklist_remarks ? `<p class="text-[11px] text-red-600 mt-1 max-w-[220px] truncate" title="${safeRemarks}">${safeRemarks}</p>` : ''}`
-      : '<span class="text-xs text-slate-400">No remarks</span>';
+    const snapshotEvidence = safeSnapshotUrl
+      ? `<button type="button" data-media-preview data-preview-type="image" data-preview-url="${safeSnapshotUrl}" data-preview-title="Plate snapshot — ${safePlate}" class="w-7 h-7 inline-flex items-center justify-center rounded-lg bg-blue-50 text-blue-600 hover:bg-blue-100" title="View plate snapshot" aria-label="View plate snapshot for ${safePlate}"><i class="fa fa-image text-xs"></i></button>`
+      : '<span class="w-7 h-7 inline-flex items-center justify-center rounded-lg bg-slate-100 text-slate-400" title="No snapshot attached"><i class="fa fa-image text-xs"></i></span>';
+    const blacklistEvidence = data.blacklist_tag
+      ? `<span class="w-7 h-7 inline-flex items-center justify-center rounded-lg bg-red-100 text-red-700" title="${safeTag}: ${safeRemarks || 'Blocklisted plate detected.'}"><i class="fa fa-shield-halved text-xs"></i></span>`
+      : '<span class="w-7 h-7 inline-flex items-center justify-center rounded-lg bg-emerald-50 text-emerald-600" title="No blocklist alert"><i class="fa fa-circle-check text-xs"></i></span>';
+    const evidenceCell = `<div class="flex items-center gap-2">${snapshotEvidence}${blacklistEvidence}</div>`;
 
     const statusBadge = data.status === 'TIME_IN'
       ? '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-700"><i class="fa fa-arrow-right text-[9px]"></i> IN</span>'
@@ -213,7 +275,7 @@
       <td class="font-mono font-semibold text-slate-800">${safePlate}</td>
       <td class="text-sm text-slate-600">${safeDisplayName}</td>
       <td>${typeBadge}</td>
-      <td>${blacklistCell}</td>
+      <td>${evidenceCell}</td>
       <td>${statusBadge}</td>
       <td>${sourceBadge}</td>
       <td class="text-xs text-slate-400">${safeTimestamp}</td>
@@ -227,10 +289,10 @@
     highlightRecentRows();
     updateFeedCard(data.camera_role, data);
     showDetectionToast(data);
-  };
+  }
 
-  socket.onopen = () => console.log('[BantayPlaka] WebSocket connected.');
-  socket.onclose = () => console.warn('[BantayPlaka] WebSocket disconnected.');
+  //socket.onopen = () => console.log('[BantayPlaka] WebSocket connected.');
+  //socket.onclose = () => console.warn('[BantayPlaka] WebSocket disconnected.');
 
   function startSnapshotRefresh() {
     if (window.__bpSnapshotRefreshStarted) return;
@@ -327,11 +389,13 @@
       highlightRecentRows();
       startSnapshotRefresh();
       startLiveClocks();
+      connectSocket();
     });
   } else {
     highlightRecentRows();
     startSnapshotRefresh();
     startLiveClocks();
+    connectSocket();
   }
 })();
 </script>

@@ -40,6 +40,39 @@ Choose one:
 1. Preferred: 2x PoE injectors (one per camera), plus short patch cables.
 2. Alternative: 2x correct 12V camera power adapters if your camera model supports direct DC input.
 
+### Resident document storage
+Resident IDs and vehicle OR/CR documents use private storage: authenticated Cloudinary assets in production and a local directory outside `/media/` in development. Configure `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET` for production. The Railway/Procfile startup runs `migrate_registration_documents` before serving requests; it moves existing public registration documents into private storage and removes their public copies. A failed migration prevents the app from starting, so resolve the storage/API error before retrying deployment.
+
+### Password-reset email with Google SMTP
+The app uses Django's SMTP backend with Google SMTP. In Railway's app service Variables, set:
+
+- `EMAIL_HOST=smtp.gmail.com`
+- `EMAIL_PORT=587`
+- `EMAIL_USE_TLS=True`
+- `EMAIL_TIMEOUT=15` to prevent SMTP connection attempts from hanging indefinitely
+- `EMAIL_HOST_USER` to the Gmail address that will send the reset email
+- `EMAIL_HOST_PASSWORD` to a Google App Password (not the Google account password)
+- `DEFAULT_FROM_EMAIL` to the same Gmail address
+- `PASSWORD_RESET_DOMAIN=bantay-plaka-production-3246.up.railway.app` so reset links always use the current website host, regardless of which Railway hostname received the request. Update this value if the public domain changes.
+
+The Google account must have 2-Step Verification enabled to create an App Password. See [Google's App Password instructions](https://support.google.com/accounts/answer/185833). Keep the App Password only in Railway Variables and your local `.env`; do not commit or share it.
+
+**Railway plan requirement:** Railway currently enables outbound SMTP only on the Pro plan and above. Free, Trial, and Hobby services cannot connect to Google SMTP. After upgrading, redeploy the app service for SMTP access to take effect. On a plan without SMTP access, use an HTTPS email API instead.
+
+By default the app selects Django's SMTP backend. The backend can be changed through `EMAIL_BACKEND`; the reset link is sent only for active accounts.
+
+#### Free HTTPS email alternative for Railway Free, Trial, and Hobby
+Resend offers a free transactional email plan (currently limited to 100 emails per day). Unlike SMTP, its HTTPS API works on Railway plans that block outbound SMTP. Resend requires a domain you own and have verified; a Railway app hostname or an unverified placeholder sender domain will not work.
+
+To use it, set these in the Railway app service Variables:
+
+- `EMAIL_BACKEND=apps.core.email_backend.ResendEmailBackend`
+- `RESEND_API_KEY` to a new API key from Resend
+- `DEFAULT_FROM_EMAIL` to an address at the verified domain, such as `BantayPlaka <noreply@your-real-domain.com>`
+- Keep `PASSWORD_RESET_DOMAIN` set to the current public app hostname
+
+Add the DNS records Resend provides for your domain and wait until Resend marks it verified. The backend is selectable with `EMAIL_BACKEND`, so you do not need SMTP access or an additional Python package for this option. Remove the Gmail SMTP variables if they are no longer used.
+
 ---
 
 ## 3. Current Camera Network Plan
@@ -87,7 +120,7 @@ These were the major blockers observed during debugging:
 2. Role-based dashboard (Admin, Guard).
 3. Live log table via WebSocket.
 4. Manual entry fallback.
-5. Blacklist support and visible alerting.
+5. Blocklist support and visible alerting.
 6. Snapshot storage for detections.
 
 ### Non-functional
@@ -180,7 +213,7 @@ Response JSON:
 3. status
 4. normalized_plate
 5. resident_match (bool)
-6. blacklisted (bool)
+6. blocklisted (bool)
 7. message
 
 ### Health endpoint
@@ -312,7 +345,7 @@ The rebuild is acceptable only if all pass:
 6. Plate detection creates logs in DB.
 7. Live dashboard updates through WebSocket.
 8. Manual entry creates logs and broadcasts.
-9. Blacklist detection blocks normal entry and shows alert.
+9. Blocklist detection blocks normal entry and shows an alert.
 10. If ANPR worker stops, dashboard explicitly shows STALE.
 
 ---
@@ -364,7 +397,7 @@ A. Backend
    - accepts plate_number, camera_role, confidence, snapshot_b64
    - normalizes plate
    - classifies resident/visitor
-   - applies blacklist checks
+   - applies blocklist checks
    - decides status (TIME_IN/TIME_OUT) based on camera_role
    - saves log + optional snapshot
    - broadcasts update via WebSocket
@@ -381,7 +414,7 @@ B. Frontend
    - live gate logs table
    - worker health badges (LIVE/STALE)
    - manual entry button
-3. Blacklist page and management UI.
+3. Blocklist page and management UI.
 4. Responsive design for desktop and laptop.
 
 C. ANPR engine

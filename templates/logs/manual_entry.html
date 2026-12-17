@@ -37,7 +37,7 @@
         <tr class="bg-slate-50 text-xs uppercase text-slate-500">
           <th class="font-semibold">Plate</th>
           <th class="font-semibold">Type</th>
-          <th class="font-semibold">Remarks</th>
+          <th class="font-semibold">Alert</th>
           <th class="font-semibold">Status</th>
           <th class="font-semibold">Timestamp</th>
         </tr>
@@ -55,10 +55,14 @@
             </td>
             <td>
               {% if log.blacklist_tag %}
-                <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-red-100 text-red-700">{{ log.blacklist_tag_display|default:'Blacklisted' }}</span>
-                <p class="text-[11px] text-red-600 mt-1 max-w-[220px] truncate" title="{{ log.blacklist_remarks|default:log.blacklist_reason }}">{{ log.blacklist_remarks|default:log.blacklist_reason|default:'Blacklisted plate detected.' }}</p>
+                <span class="w-7 h-7 inline-flex items-center justify-center rounded-lg bg-red-100 text-red-700"
+                  title="{{ log.blacklist_tag_display|default:log.blacklist_tag }}: {{ log.blacklist_remarks|default:log.blacklist_reason|default:'Blocklisted plate detected.' }}">
+                  <i class="fa fa-shield-halved text-xs"></i>
+                </span>
               {% else %}
-                <span class="text-xs text-slate-400">No remarks</span>
+                <span class="w-7 h-7 inline-flex items-center justify-center rounded-lg bg-emerald-50 text-emerald-600" title="No blocklist alert">
+                  <i class="fa fa-circle-check text-xs"></i>
+                </span>
               {% endif %}
             </td>
             <td>
@@ -97,12 +101,12 @@
       <div class="grid grid-cols-2 gap-3">
         <div class="rounded-xl border border-emerald-200 bg-emerald-50 p-4 flex flex-col items-center gap-2 text-center">
           <div class="w-10 h-10 rounded-lg bg-emerald-100 flex items-center justify-center"><i class="fa fa-file-excel text-emerald-600 text-lg"></i></div>
-          <div><p class="text-sm font-semibold text-slate-700">Excel</p><p class="text-[11px] text-slate-400">.xlsx with summary sheet</p></div>
+          <div><p class="text-sm font-semibold text-slate-700">Excel</p><p class="text-[11px] text-slate-400">.xlsx with summary and charts</p></div>
           <a href="{% url 'logs_export_excel' %}" class="btn btn-sm bg-emerald-600 hover:bg-emerald-700 border-0 text-white w-full mt-1"><i class="fa fa-download mr-1"></i> Download</a>
         </div>
         <div class="rounded-xl border border-red-200 bg-red-50 p-4 flex flex-col items-center gap-2 text-center">
           <div class="w-10 h-10 rounded-lg bg-red-100 flex items-center justify-center"><i class="fa fa-file-pdf text-red-600 text-lg"></i></div>
-          <div><p class="text-sm font-semibold text-slate-700">PDF</p><p class="text-[11px] text-slate-400">Landscape A4 report</p></div>
+          <div><p class="text-sm font-semibold text-slate-700">PDF</p><p class="text-[11px] text-slate-400">Landscape A4 report with charts</p></div>
           <a href="{% url 'logs_export_pdf' %}" class="btn btn-sm bg-red-600 hover:bg-red-700 border-0 text-white w-full mt-1"><i class="fa fa-download mr-1"></i> Download</a>
         </div>
       </div>
@@ -114,12 +118,12 @@
 <!-- Add Manual Entry Modal -->
 <div id="manual-log-modal" class="fixed inset-0 z-50 hidden items-start sm:items-center justify-center px-4 py-6">
   <div class="absolute inset-0 bg-slate-900/50" onclick="closeManualLogModal()"></div>
-  <div class="relative bg-white w-full max-w-xl rounded-2xl shadow-2xl flex flex-col max-h-[90vh] overflow-hidden">
-    <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between shrink-0">
-      <h3 class="text-lg font-bold text-slate-800">Add Manual Log Entry</h3>
-      <button type="button" class="text-slate-400 hover:text-slate-600" onclick="closeManualLogModal()"><i class="fa fa-xmark text-xl"></i></button>
+  <div class="relative bg-white w-full max-w-xl rounded-2xl shadow-2xl form-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="manual-log-title">
+    <div class="form-modal-header px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+      <h3 id="manual-log-title" class="text-lg font-bold text-slate-800">Add Manual Log Entry</h3>
+      <button type="button" class="text-slate-400 hover:text-slate-600" aria-label="Close manual log form" onclick="closeManualLogModal()"><i class="fa fa-xmark text-xl"></i></button>
     </div>
-    <form method="post" class="px-6 py-5 space-y-3 overflow-y-auto" novalidate>
+    <form method="post" class="form-modal-content px-6 py-5 space-y-3" novalidate>
       {% csrf_token %}
       {% for field in form %}
         <div id="manual-{{ field.name }}-wrap">
@@ -130,7 +134,7 @@
           {% if field.errors %}<p class="text-red-500 text-xs mt-1">{{ field.errors.0 }}</p>{% endif %}
         </div>
       {% endfor %}
-      <div class="pt-2 flex justify-end gap-2">
+      <div class="form-modal-actions flex justify-end gap-2">
         <button type="button" class="btn btn-ghost" onclick="closeManualLogModal()">Cancel</button>
         <button type="submit" class="btn bg-amber-500 hover:bg-amber-600 border-0 text-white">Save Log Entry</button>
       </div>

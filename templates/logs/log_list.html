@@ -27,12 +27,12 @@
       <div class="grid grid-cols-2 gap-3">
         <div class="rounded-xl border border-emerald-200 bg-emerald-50 p-4 flex flex-col items-center gap-2 text-center">
           <div class="w-10 h-10 rounded-lg bg-emerald-100 flex items-center justify-center"><i class="fa fa-file-excel text-emerald-600 text-lg"></i></div>
-          <div><p class="text-sm font-semibold text-slate-700">Excel</p><p class="text-[11px] text-slate-400">.xlsx with summary sheet</p></div>
+          <div><p class="text-sm font-semibold text-slate-700">Excel</p><p class="text-[11px] text-slate-400">.xlsx with summary sheet and charts</p></div>
           <a href="{% url 'logs_export_excel' %}" class="btn btn-sm bg-emerald-600 hover:bg-emerald-700 border-0 text-white w-full mt-1"><i class="fa fa-download mr-1"></i> Download</a>
         </div>
         <div class="rounded-xl border border-red-200 bg-red-50 p-4 flex flex-col items-center gap-2 text-center">
           <div class="w-10 h-10 rounded-lg bg-red-100 flex items-center justify-center"><i class="fa fa-file-pdf text-red-600 text-lg"></i></div>
-          <div><p class="text-sm font-semibold text-slate-700">PDF</p><p class="text-[11px] text-slate-400">Landscape A4 report</p></div>
+          <div><p class="text-sm font-semibold text-slate-700">PDF</p><p class="text-[11px] text-slate-400">Landscape A4 report with charts</p></div>
           <a href="{% url 'logs_export_pdf' %}" class="btn btn-sm bg-red-600 hover:bg-red-700 border-0 text-white w-full mt-1"><i class="fa fa-download mr-1"></i> Download</a>
         </div>
       </div>
@@ -71,6 +71,14 @@
       </select>
     </div>
     <div>
+      <label class="block text-xs font-medium text-slate-500 mb-1">Edit Status</label>
+      <select name="edited" class="select select-bordered select-sm bg-white">
+        <option value="">All Logs</option>
+        <option value="edited" {% if edited_q == 'edited' %}selected{% endif %}>Edited Only</option>
+        <option value="not_edited" {% if edited_q == 'not_edited' %}selected{% endif %}>Not Edited</option>
+      </select>
+    </div>
+    <div>
       <label class="block text-xs font-medium text-slate-500 mb-1">From</label>
       <input type="date" name="date_from" value="{{ date_from_q }}" class="input input-bordered input-sm bg-white" />
     </div>
@@ -79,9 +87,9 @@
       <input type="date" name="date_to" value="{{ date_to_q }}" class="input input-bordered input-sm bg-white" />
     </div>
     <button type="submit" class="btn btn-sm bg-blue-600 hover:bg-blue-700 border-0 text-white">
-      <i class="fa fa-filter mr-1"></i> Filter
+      <i class="fa fa-magnifying-glass mr-1"></i> Search
     </button>
-    <a href="{% url 'log_list' %}" class="btn btn-ghost btn-sm text-slate-500">Clear</a>
+    <a href="{% url 'log_list' %}" class="btn btn-ghost btn-sm text-slate-500 whitespace-nowrap">Clear Search Filter</a>
   </form>
 </div>
 
@@ -94,7 +102,7 @@
           <th class="font-semibold">Plate</th>
           <th class="font-semibold">Name</th>
           <th class="font-semibold">Type</th>
-          <th class="font-semibold">Blacklist</th>
+          <th class="font-semibold">Blocklist</th>
           <th class="font-semibold">Status</th>
           <th class="font-semibold">Source</th>
           <th class="font-semibold">Logged By</th>
@@ -105,7 +113,14 @@
       <tbody>
         {% for log in logs %}
         <tr class="hover:bg-slate-50 transition-colors">
-          <td class="font-mono font-semibold text-slate-800">{{ log.plate_number }}</td>
+          <td class="font-mono font-semibold text-slate-800">
+            {{ log.plate_number }}
+            {% if log.has_edits %}
+              <span class="ml-1 inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 align-middle font-sans text-[10px] font-semibold text-amber-800" title="This log has been edited">
+                <i class="fa fa-pen-to-square"></i> Edited
+              </span>
+            {% endif %}
+          </td>
           <td class="text-sm text-slate-600">{{ log.get_display_name }}</td>
           <td>
             {% if log.entry_type == 'RESIDENT' %}
@@ -141,9 +156,20 @@
             {% endif %}
           </td>
           <td class="text-xs text-slate-500">{{ log.logged_by.get_full_name|default:'System' }}</td>
-          <td class="text-xs text-slate-400">{{ log.local_time|date:"M d, Y h:i:s A" }}</td>
+          <td class="text-xs text-slate-400">
+            {{ log.local_time|date:"M d, Y h:i:s A" }}
+          </td>
           <td>
             <div class="flex items-center gap-1">
+              {% if log.snapshot %}
+              <button type="button" data-media-preview data-preview-type="image"
+                      data-preview-url="{{ log.snapshot.url }}"
+                      data-preview-title="Plate snapshot — {{ log.plate_number }}"
+                      class="btn btn-xs bg-emerald-50 hover:bg-emerald-100 border-0 text-emerald-700"
+                      title="See Snapshot" aria-label="See snapshot for {{ log.plate_number }}">
+                <i class="fa fa-image text-[11px]"></i>
+              </button>
+              {% endif %}
               <button
                 onclick="openEditModal({{ log.pk }}, '{{ log.plate_number|escapejs }}', '{{ log.entry_type|escapejs }}', '{{ log.status|escapejs }}', '{{ log.resident_name|escapejs }}', '{{ log.visitor_name|escapejs }}')"
                 class="btn btn-xs bg-blue-50 hover:bg-blue-100 border-0 text-blue-600" title="Edit">
@@ -154,6 +180,34 @@
                 class="btn btn-xs bg-amber-50 hover:bg-amber-100 border-0 text-amber-700" title="Archive">
                 <i class="fa fa-box-archive text-[11px]"></i>
               </button>
+                <button type="button"
+                  onclick="openEditHistoryModal({{ log.pk }}, '{{ log.plate_number|escapejs }}')"
+                  class="btn btn-xs {% if log.has_edits %}bg-blue-50 hover:bg-blue-100 text-blue-700{% else %}bg-slate-50 hover:bg-slate-100 text-slate-500{% endif %} border-0"
+                  title="See Edit Logs" aria-label="See edit logs for {{ log.plate_number }}">
+                  <i class="fa fa-clock-rotate-left text-[11px]"></i>
+                </button>
+            </div>
+            <div id="edit-history-{{ log.pk }}" class="hidden">
+                {% if log.has_edits %}
+                  {% for edit in log.edit_history.all %}
+                  <article class="{% if not forloop.first %}border-t border-slate-100 pt-3 mt-3{% endif %}">
+                    <p class="text-sm font-semibold text-slate-700">
+                      {{ edit.changed_at|localtime|date:"M d, Y h:i:s A" }} by
+                      {% if edit.edited_by %}{{ edit.edited_by.get_full_name|default:edit.edited_by.username }}{% else %}System{% endif %}
+                    </p>
+                    {% for field, values in edit.changes.items %}
+                    <p class="mt-2 text-sm text-slate-600">
+                      <span class="font-medium">{{ field }}:</span>
+                      <span class="break-all">{{ values.old|default:"—" }}</span>
+                      <i class="fa fa-arrow-right mx-2 text-xs text-slate-400"></i>
+                      <span class="break-all">{{ values.new|default:"—" }}</span>
+                    </p>
+                    {% endfor %}
+                  </article>
+                  {% endfor %}
+                {% else %}
+                  <p class="text-sm text-slate-500">No edit history has been recorded for this log.</p>
+                {% endif %}
             </div>
           </td>
         </tr>
@@ -166,16 +220,38 @@
   {% if logs.has_other_pages %}
   <div class="flex justify-center py-4 gap-1 border-t border-slate-100">
     {% if logs.has_previous %}
-      <a href="?page={{ logs.previous_page_number }}&q={{ q }}&plate={{ plate_q }}&entry_type={{ entry_type_q }}&status={{ status_q }}&date_from={{ date_from_q }}&date_to={{ date_to_q }}"
+      <a href="?page={{ logs.previous_page_number }}&q={{ q|urlencode }}&plate={{ plate_q|urlencode }}&entry_type={{ entry_type_q|urlencode }}&status={{ status_q|urlencode }}&edited={{ edited_q|urlencode }}&date_from={{ date_from_q|urlencode }}&date_to={{ date_to_q|urlencode }}"
         class="btn btn-sm btn-ghost text-slate-600">&laquo; Prev</a>
     {% endif %}
     <span class="btn btn-sm btn-disabled bg-slate-100 text-slate-500">{{ logs.number }} / {{ logs.paginator.num_pages }}</span>
     {% if logs.has_next %}
-      <a href="?page={{ logs.next_page_number }}&q={{ q }}&plate={{ plate_q }}&entry_type={{ entry_type_q }}&status={{ status_q }}&date_from={{ date_from_q }}&date_to={{ date_to_q }}"
+      <a href="?page={{ logs.next_page_number }}&q={{ q|urlencode }}&plate={{ plate_q|urlencode }}&entry_type={{ entry_type_q|urlencode }}&status={{ status_q|urlencode }}&edited={{ edited_q|urlencode }}&date_from={{ date_from_q|urlencode }}&date_to={{ date_to_q|urlencode }}"
         class="btn btn-sm btn-ghost text-slate-600">Next &raquo;</a>
     {% endif %}
   </div>
   {% endif %}
+</div>
+
+<!-- Edit History Modal -->
+<div id="edit-history-modal" class="fixed inset-0 z-[60] hidden items-center justify-center px-4 py-6"
+     role="dialog" aria-modal="true" aria-labelledby="edit-history-modal-title">
+  <div class="absolute inset-0 bg-slate-900/50 backdrop-blur-sm" onclick="closeEditHistoryModal()"></div>
+  <div class="relative bg-white w-full max-w-lg rounded-2xl shadow-2xl flex flex-col max-h-[85vh]">
+    <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between shrink-0">
+      <div>
+        <h3 id="edit-history-modal-title" class="text-lg font-bold text-slate-800">Edit History</h3>
+        <p id="edit-history-modal-plate" class="text-sm text-slate-500 mt-0.5"></p>
+      </div>
+      <button type="button" onclick="closeEditHistoryModal()" class="text-slate-400 hover:text-slate-600"
+              aria-label="Close edit history">
+        <i class="fa fa-xmark text-xl"></i>
+      </button>
+    </div>
+    <div id="edit-history-modal-content" class="px-6 py-5 overflow-y-auto"></div>
+    <div class="px-6 py-3 border-t border-slate-100 flex justify-end shrink-0">
+      <button type="button" onclick="closeEditHistoryModal()" class="btn btn-ghost btn-sm text-slate-600">Close</button>
+    </div>
+  </div>
 </div>
 
 <!-- Edit Modal -->
@@ -237,11 +313,11 @@
 <!-- Delete Modal -->
 <div id="delete-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/50">
   <div class="bg-white rounded-xl border border-slate-200 w-full max-w-sm mx-4 p-6" role="dialog" aria-modal="true" aria-labelledby="del-log-title">
-    <div class="flex items-center justify-center w-10 h-10 rounded-full bg-amber-50 mb-4">
-      <i class="fa fa-box-archive text-amber-600"></i>
+    <div class="flex items-center justify-center w-10 h-10 rounded-full bg-red-50 mb-4">
+      <i class="fa fa-trash text-red-600"></i>
     </div>
-    <p class="text-base font-semibold text-slate-800 mb-1" id="del-log-title">Delete is disabled</p>
-    <p class="text-sm text-slate-500 mb-2">This action keeps the log entry for:</p>
+    <p class="text-base font-semibold text-slate-800 mb-1" id="del-log-title">Archive log entry?</p>
+    <p class="text-sm text-slate-500 mb-2">This will remove this entry from the active list while retaining records:</p>
     <p id="delete-modal-plate" class="font-mono font-bold text-slate-800 text-base mb-5 px-3 py-1.5 bg-slate-100 rounded-lg w-fit"></p>
     <form id="delete-form" method="post" action="">
       {% csrf_token %}
@@ -249,12 +325,14 @@
       <div class="flex justify-end gap-2">
         <button type="button" onclick="closeDeleteModal()" class="btn btn-sm btn-ghost">Cancel</button>
         <button type="submit" class="btn btn-sm bg-amber-100 hover:bg-amber-200 border-0 text-amber-700">
-          <i class="fa fa-box-archive mr-1"></i> Keep Record
+          <i class="fa fa-box-archive mr-1"></i> Archive
         </button>
       </div>
     </form>
   </div>
 </div>
+
+{% include 'logs/partials/media_preview_modal.html' %}
 
 {% endblock %}
 
@@ -284,6 +362,20 @@
   function closeDeleteModal() {
     document.getElementById('delete-modal').classList.add('hidden');
   }
+  function openEditHistoryModal(pk, plate) {
+    const source = document.getElementById(`edit-history-${pk}`);
+    const content = document.getElementById('edit-history-modal-content');
+    content.replaceChildren(...Array.from(source.childNodes, node => node.cloneNode(true)));
+    document.getElementById('edit-history-modal-plate').textContent = `Plate ${plate}`;
+    const modal = document.getElementById('edit-history-modal');
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+  }
+  function closeEditHistoryModal() {
+    const modal = document.getElementById('edit-history-modal');
+    modal.classList.add('hidden');
+    modal.classList.remove('flex');
+  }
   function toggleNameInputs() {
     const entryType = document.getElementById('edit-entry-type').value;
     const residentInput = document.getElementById('edit-resident-name');
@@ -302,7 +394,7 @@
   }
   document.getElementById('edit-entry-type').addEventListener('change', toggleNameInputs);
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape') { closeEditModal(); closeDeleteModal(); }
+    if (e.key === 'Escape') { closeEditModal(); closeDeleteModal(); closeEditHistoryModal(); }
   });
 </script>
 {% endblock %}

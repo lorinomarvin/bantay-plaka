@@ -4,11 +4,14 @@
     path('export/pdf/',   export_views.export_logs_pdf,   name='logs_export_pdf'),
 """
 import datetime
+from collections import Counter
+
 from django.contrib.auth.decorators import login_required
 from django.contrib import messages
 from django.shortcuts import redirect
 from django.utils import timezone
 
+from apps.audit.services import audit_export
 from apps.logs.models import VehicleLog
 from apps.logs.services import get_active_blacklist_map
 from apps.export_helpers import build_excel_response, build_pdf_response
@@ -53,13 +56,32 @@ def _rows(logs, bl_map):
     return out
 
 
+def _chart_data(logs):
+    status_counts = Counter(log.status for log in logs)
+    daily_counts = Counter(
+        timezone.localtime(log.timestamp).date().isoformat()
+        for log in logs
+    )
+    status_values = [
+        ('Time In', status_counts.get(VehicleLog.STATUS_IN, 0)),
+        ('Time Out', status_counts.get(VehicleLog.STATUS_OUT, 0)),
+    ]
+    return {
+        'category': [(label, count) for label, count in status_values if count] if logs else [],
+        'category_title': 'Time In vs. Time Out',
+        'daily': sorted(daily_counts.items()),
+    }
+
+
 @login_required
+@audit_export('vehicle logs (Excel)')
 def export_logs_excel(request):
     if request.user.is_resident():
         messages.error(request, 'Access denied.')
         return redirect('resident_dashboard')
     date_from, date_to, qs = _parse_range(request)
     logs = list(qs)
+    chart_data = _chart_data(logs)
     bl_map = get_active_blacklist_map([l.plate_number for l in logs])
     rows = _rows(logs, bl_map)
     return build_excel_response(
@@ -76,19 +98,22 @@ def export_logs_excel(request):
             ('Time Out',         sum(1 for r in rows if r[2] == 'Time Out')),
             ('Resident Entries', sum(1 for r in rows if r[3] == 'Resident')),
             ('Visitor Entries',  sum(1 for r in rows if r[3] == 'Visitor')),
-            ('Blacklisted Hits', sum(1 for r in rows if r[7])),
+            ('Blocklisted Hits', sum(1 for r in rows if r[7])),
         ],
         date_from=date_from, date_to=date_to,
+        chart_data=chart_data,
     )
 
 
 @login_required
+@audit_export('vehicle logs (PDF)')
 def export_logs_pdf(request):
     if request.user.is_resident():
         messages.error(request, 'Access denied.')
         return redirect('resident_dashboard')
     date_from, date_to, qs = _parse_range(request)
     logs = list(qs)
+    chart_data = _chart_data(logs)
     bl_map = get_active_blacklist_map([l.plate_number for l in logs])
     rows = _rows(logs, bl_map)
     return build_pdf_response(
@@ -100,4 +125,5 @@ def export_logs_pdf(request):
         highlight_fn=lambda r: bool(bl_map.get((r[0] or '').upper())),
         mono_col_idx=0,
         date_from=date_from, date_to=date_to,
+        chart_data=chart_data,
     )

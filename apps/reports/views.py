@@ -11,6 +11,14 @@ from django.shortcuts import redirect
 from django.shortcuts import render
 from django.utils import timezone
 
+from apps.audit.services import audit_export
+from apps.export_helpers import build_export_chart_data
+from apps.logs.analytics import (
+    build_activity_chart_data,
+    build_traffic_mix,
+    format_activity_range,
+    resolve_activity_period,
+)
 from apps.logs.models import VehicleLog
 from apps.logs.services import get_active_blacklist_map
 
@@ -40,23 +48,26 @@ def report_dashboard(request):
     latest_status = (
         VehicleLog.objects
         .filter(plate_number=OuterRef('plate_number'))
-        .order_by('-timestamp')
+        .order_by('-timestamp', '-pk')
         .values('status')[:1]
     )
     latest_type = (
         VehicleLog.objects
         .filter(plate_number=OuterRef('plate_number'))
-        .order_by('-timestamp')
+        .order_by('-timestamp', '-pk')
         .values('entry_type')[:1]
     )
-    currently_inside = (
+    latest_timestamp = (
         VehicleLog.objects
-        .values('plate_number')
-        .distinct()
-        .annotate(last_status=Subquery(latest_status))
-        .annotate(last_type=Subquery(latest_type))
-        .filter(last_status=VehicleLog.STATUS_IN, last_type=VehicleLog.TYPE_VISITOR)
-        .count()
+        .filter(plate_number=OuterRef('plate_number'))
+        .order_by('-timestamp', '-pk')
+        .values('timestamp')[:1]
+    )
+    latest_visitor_name = (
+        VehicleLog.objects
+        .filter(plate_number=OuterRef('plate_number'))
+        .order_by('-timestamp', '-pk')
+        .values('visitor_name')[:1]
     )
     currently_inside_items = list(
         VehicleLog.objects
@@ -64,31 +75,66 @@ def report_dashboard(request):
         .distinct()
         .annotate(last_status=Subquery(latest_status))
         .annotate(last_type=Subquery(latest_type))
+        .annotate(last_timestamp=Subquery(latest_timestamp))
+        .annotate(last_visitor_name=Subquery(latest_visitor_name))
         .filter(last_status=VehicleLog.STATUS_IN, last_type=VehicleLog.TYPE_VISITOR)
-        .order_by('plate_number')
+        .order_by('last_timestamp', 'plate_number')
     )
+    now = timezone.now()
+    overstay_threshold = timedelta(hours=12)
+    overstay_count = 0
+    for item in currently_inside_items:
+        elapsed = max(now - item['last_timestamp'], timedelta())
+        total_minutes = int(elapsed.total_seconds() // 60)
+        days, remaining_minutes = divmod(total_minutes, 24 * 60)
+        hours, minutes = divmod(remaining_minutes, 60)
+        item['visitor_name'] = item['last_visitor_name'] or '—'
+        item['duration_label'] = (
+            f'{days}d {hours}h' if days else
+            f'{hours}h {minutes}m' if hours else
+            f'{minutes}m'
+        )
+        item['is_overstay'] = elapsed >= overstay_threshold
+        overstay_count += item['is_overstay']
+    currently_inside = len(currently_inside_items)
 
-    # Activity chart with selectable period
-    chart_period_q = request.GET.get('chart_period', '7').strip()
     try:
-        chart_days = int(chart_period_q)
-        if chart_days not in (7, 30, 90):
-            chart_days = 7
-    except ValueError:
-        chart_days = 7
-    chart_period_q = str(chart_days)
+        activity_period = resolve_activity_period(
+            request.GET.get('chart_period', '7D'),
+            request.GET.get('activity_from', ''),
+            request.GET.get('activity_to', ''),
+        )
+    except ValueError as error:
+        messages.error(request, str(error))
+        activity_period = resolve_activity_period('7D')
 
-    daily_data = []
-    for i in range(chart_days - 1, -1, -1):
-        d = today - timedelta(days=i)
-        d_start, d_end = _day_range(d)
-        day_qs = VehicleLog.objects.filter(timestamp__gte=d_start, timestamp__lt=d_end)
-        daily_data.append({
-            'date': d.strftime('%Y-%m-%d'),
-            'label': d.strftime('%b %d') if chart_days > 7 else d.strftime('%a'),
-            'time_in': day_qs.filter(status=VehicleLog.STATUS_IN).count(),
-            'time_out': day_qs.filter(status=VehicleLog.STATUS_OUT).count(),
-        })
+    activity_start = activity_period['activity_start']
+    activity_end = activity_period['activity_end']
+    daily_data = build_activity_chart_data(
+        activity_start,
+        activity_end,
+        activity_period['activity_bucket'],
+        activity_period['activity_label_format'],
+    )
+    compare_previous_period = request.GET.get('compare_period') == '1'
+    comparison_data = []
+    comparison_period_label = ''
+    if compare_previous_period:
+        if activity_period['chart_period_q'] == '1D':
+            previous_start = activity_start - timedelta(days=1)
+            previous_end = previous_start + (activity_end - activity_start)
+        else:
+            previous_end = activity_start
+            previous_start = previous_end - activity_period['activity_comparison_duration']
+        comparison_data = build_activity_chart_data(
+            previous_start,
+            previous_end,
+            activity_period['activity_bucket'],
+            activity_period['activity_label_format'],
+        )
+        comparison_period_label = format_activity_range(previous_start, previous_end)
+
+    traffic_mix = build_traffic_mix(activity_start, activity_end)
 
     # Top vehicles with filters and pagination
     top_window_q = request.GET.get('top_window', 'WEEK').upper()
@@ -125,17 +171,26 @@ def report_dashboard(request):
         'today_unique': today_unique,
         'currently_inside': currently_inside,
         'currently_inside_items': currently_inside_items,
+        'overstay_count': overstay_count,
+        'overstay_threshold_hours': int(overstay_threshold.total_seconds() // 3600),
         'daily_data': daily_data,
-        'chart_period_q': chart_period_q,
+        'comparison_data': comparison_data,
+        'compare_previous_period': compare_previous_period,
+        'comparison_period_label': comparison_period_label,
+        'show_comparison_toggle': True,
         'top_vehicles': top_vehicles,
         'top_rank_offset': top_rank_offset,
         'top_window_q': top_window_q,
         'top_entry_type_q': top_entry_type_q,
     }
+    context.update(activity_period)
+    context['traffic_period_label'] = activity_period['activity_period_label']
+    context.update(traffic_mix)
     return render(request, 'reports/dashboard.html', context)
 
 
 @login_required
+@audit_export('vehicle log report (CSV)')
 def export_csv(request):
     if request.user.is_resident():
         messages.error(request, 'Access denied.')
@@ -168,7 +223,7 @@ def export_csv(request):
     writer = csv.writer(response)
     writer.writerow([
         'Plate Number', 'Camera Role', 'Entry Type', 'Status', 'Source',
-        'Resident/Visitor Name', 'Blacklist Tag', 'Blacklist Remarks', 'Logged By', 'Timestamp (Asia/Manila)',
+        'Resident/Visitor Name', 'Blocklist Tag', 'Blocklist Remarks', 'Logged By', 'Timestamp (Asia/Manila)',
     ])
 
     bl_map = get_active_blacklist_map([log.plate_number for log in logs])
@@ -193,6 +248,7 @@ def export_csv(request):
 
 
 @login_required
+@audit_export('vehicle log report (PDF)')
 def export_pdf(request):
     if request.user.is_resident():
         messages.error(request, 'Access denied.')
@@ -237,10 +293,12 @@ def export_pdf(request):
         highlight_fn=lambda r: bool(bl_map.get((r[0] or '').upper())),
         mono_col_idx=0,
         date_from=date_from, date_to=date_to,
+        chart_data=build_export_chart_data(rows, 2, 6, 'Vehicle Logs by Status'),
     )
 
 
 @login_required
+@audit_export('vehicle log report (Excel)')
 def export_excel(request):
     if request.user.is_resident():
         messages.error(request, 'Access denied.')
@@ -295,13 +353,15 @@ def export_excel(request):
             ('Time Out',         sum(1 for r in rows if r[2] == 'Time Out')),
             ('Resident Entries', sum(1 for r in rows if r[3] == 'Resident')),
             ('Visitor Entries',  sum(1 for r in rows if r[3] == 'Visitor')),
-            ('Blacklisted Hits', sum(1 for r in rows if r[7])),
+            ('Blocklisted Hits', sum(1 for r in rows if r[7])),
         ],
         date_from=date_from, date_to=date_to,
+        chart_data=build_export_chart_data(rows, 2, 10, 'Vehicle Logs by Status'),
     )
 
 
 @login_required
+@audit_export('visitors inside report (CSV)')
 def export_visitors_inside(request):
     if request.user.is_resident():
         messages.error(request, 'Access denied.')

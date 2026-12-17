@@ -1,9 +1,13 @@
+import logging
+
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from django.utils import timezone
 import threading
 
 from apps.logs.models import VehicleLog
+
+logger = logging.getLogger(__name__)
 
 
 def get_active_blacklist_map(plates):
@@ -48,10 +52,13 @@ def _send_group_message(payload: dict):
     try:
         channel_layer = get_channel_layer()
         if not channel_layer:
+            logger.warning("Channel layer is not configured; broadcast skipped.")
             return
         async_to_sync(channel_layer.group_send)('vehicle_logs', payload)
     except Exception:
-        # Broadcast failures should never break normal HTTP request/response flow.
+        # Broadcast failures should never break normal HTTP request/response flow,
+        # but we still want to see why in the logs instead of failing silently.
+        logger.exception("Broadcast failed for payload type=%s", payload.get('type'))
         return
 
 
@@ -85,20 +92,36 @@ def broadcast_log(vehicle_log: VehicleLog):
 
 
 def broadcast_blacklist_alert(plate_number: str, tag: str = '', remarks: str = ''):
-    """Push a high-visibility alert when a blacklisted plate is detected."""
+    """Push a high-visibility alert when a blocklisted plate is detected."""
     details = f' [{tag}]' if tag else ''
     _send_group_message_async({
         'type': 'blacklist_alert',
         'data': {
             'event_type': 'blacklist_alert',
             'plate_number': plate_number,
-            'title': 'Blacklisted Vehicle Detected',
+            'title': 'Blocklisted Vehicle Detected',
             'message': (
-                f'Plate {plate_number}{details} is in blacklist. '
+                f'Plate {plate_number}{details} is on the blocklist. '
                 f'{remarks or "Please cooperate and proceed to the guard for verification and proper action."}'
             ),
             'tag': tag,
             'remarks': remarks,
+        },
+    })
+
+
+def broadcast_unrecognized_plate_alert(alert):
+    """Push a saved unrecognized-plate alert to connected dashboard clients."""
+    _send_group_message_async({
+        'type': 'blacklist_alert',
+        'data': {
+            'event_type': 'unrecognized_plate_alert',
+            'title': 'Plate Could Not Be Recognized',
+            'message': alert.reason,
+            'camera_role': alert.camera_role,
+            'snapshot_url': alert.snapshot.url if alert.snapshot else '',
+            'recording_url': alert.recording.video.url if alert.recording.video else '',
+            'alerts_url': '/logs/alerts/',
         },
     })
 

@@ -1,10 +1,16 @@
 from django.contrib.auth.decorators import login_required
 from django.contrib import messages
+from django.http import FileResponse, Http404, HttpResponseForbidden
 from django.shortcuts import render, redirect, get_object_or_404
+from django.urls import reverse
 from django.utils import timezone
 from django.core.paginator import Paginator
 from django.db.models import Q
+from pathlib import PurePath
+import mimetypes
 
+from apps.audit.models import UserActivity
+from apps.audit.services import record_user_activity
 from apps.accounts.views import admin_required
 from apps.accounts.models import User
 from apps.residents.models import Resident, Vehicle
@@ -21,6 +27,7 @@ def resident_list(request):
     status_q = request.GET.get('status', '').strip().lower()
     vehicles_q = request.GET.get('vehicles', '').strip().lower()
     resident_form = ResidentForm(prefix='resident')
+    edit_resident_form = ResidentForm(prefix='edit')
     vehicle_form = VehicleForm(prefix='vehicle')
 
     if request.method == 'POST' and request.user.is_admin():
@@ -35,19 +42,56 @@ def resident_list(request):
                 resident.approved_at = timezone.now()
                 resident.approval_reason = ''
                 resident.save()
+                record_user_activity(
+                    actor=request.user,
+                    action=UserActivity.ACTION_CREATE,
+                    summary=f'Registered resident {resident.full_name}',
+                    target_type='resident',
+                    target_id=resident.pk,
+                )
                 messages.success(request, f'{resident.full_name} registered successfully.')
                 return redirect('resident_list')
             messages.error(request, 'Failed to register resident. Please check the required fields.')
 
+        if action == 'edit_resident':
+            resident = get_object_or_404(Resident, pk=request.POST.get('resident_pk'))
+            edit_resident_form = ResidentForm(
+                request.POST,
+                request.FILES,
+                instance=resident,
+                prefix='edit',
+            )
+            if edit_resident_form.is_valid():
+                resident = edit_resident_form.save()
+                record_user_activity(
+                    actor=request.user,
+                    action=UserActivity.ACTION_UPDATE,
+                    summary=f'Updated resident {resident.full_name}',
+                    target_type='resident',
+                    target_id=resident.pk,
+                )
+                messages.success(request, 'Resident updated.')
+                return redirect(request.get_full_path())
+            messages.error(request, 'Failed to update resident. Please correct the highlighted fields.')
+
         if action == 'create_vehicle':
-            vehicle_form = VehicleForm(request.POST, prefix='vehicle')
+            vehicle_form = VehicleForm(request.POST, request.FILES, prefix='vehicle')
             resident_pk = request.POST.get('resident_pk')
             resident = get_object_or_404(Resident, pk=resident_pk) if resident_pk else None
             if resident and vehicle_form.is_valid():
                 vehicle = vehicle_form.save(commit=False)
                 vehicle.resident = resident
                 vehicle.save()
+                record_user_activity(
+                    actor=request.user,
+                    action=UserActivity.ACTION_CREATE,
+                    summary=f'Registered vehicle {vehicle.plate_number} for {resident.full_name}',
+                    target_type='vehicle',
+                    target_id=vehicle.pk,
+                )
                 messages.success(request, f'Vehicle {vehicle.plate_number} registered.')
+                if vehicle_form.reused_from_archive:
+                    messages.info(request, f'Note: plate {vehicle.plate_number} was previously used by an archived vehicle.')
                 return redirect('resident_list')
             messages.error(request, 'Failed to register vehicle. Please complete all required fields.')
 
@@ -88,6 +132,7 @@ def resident_list(request):
         'residents': residents,
         'q': q,
         'resident_form': resident_form,
+        'edit_resident_form': edit_resident_form,
         'vehicle_form': vehicle_form,
         'is_read_only_view': is_read_only_view,
         'status_q': status_q,
@@ -105,7 +150,7 @@ def resident_vehicle_create_self(request):
     if request.method != 'POST':
         return redirect('resident_vehicles')
 
-    form = VehicleForm(request.POST)
+    form = VehicleForm(request.POST, request.FILES)
     if form.is_valid():
         vehicle = form.save(commit=False)
         vehicle.resident = resident
@@ -114,13 +159,68 @@ def resident_vehicle_create_self(request):
         vehicle.approved_at = None
         vehicle.approval_notes = ''
         vehicle.save()
+        record_user_activity(
+            actor=request.user,
+            action=UserActivity.ACTION_CREATE,
+            summary=f'Submitted vehicle {vehicle.plate_number} for approval',
+            target_type='vehicle',
+            target_id=vehicle.pk,
+        )
         messages.success(request, f'Vehicle {vehicle.plate_number} submitted and pending admin approval.')
+        if form.reused_from_archive:
+            messages.info(request, f'Note: plate {vehicle.plate_number} was previously used by an archived vehicle.')
     else:
         for field_errors in form.errors.values():
             for err in field_errors:
                 messages.error(request, err)
+        return redirect(f"{reverse('resident_vehicles')}?add_vehicle=1")
 
     return redirect('resident_vehicles')
+
+
+@login_required
+def resident_id_document(request, pk):
+    resident = get_object_or_404(Resident, pk=pk)
+    if not (
+        request.user.is_admin()
+        or (request.user.is_resident() and resident.user_id == request.user.pk)
+    ):
+        return HttpResponseForbidden('You do not have permission to view this document.')
+    if not resident.valid_id_image:
+        raise Http404('Resident ID document not found.')
+
+    return _registration_document_response(resident.valid_id_image, 'resident-id')
+
+
+@login_required
+def vehicle_registration_document(request, pk, document_type):
+    if document_type not in {'or', 'cr'}:
+        raise Http404('Vehicle document not found.')
+
+    vehicle = get_object_or_404(Vehicle.objects.select_related('resident'), pk=pk)
+    if not (
+        request.user.is_admin()
+        or (request.user.is_resident() and vehicle.resident.user_id == request.user.pk)
+    ):
+        return HttpResponseForbidden('You do not have permission to view this document.')
+
+    document = vehicle.or_document if document_type == 'or' else vehicle.cr_document
+    if not document:
+        raise Http404('Vehicle document not found.')
+    return _registration_document_response(document, f'vehicle-{document_type}')
+
+
+def _registration_document_response(document, filename):
+    content_type = mimetypes.guess_type(document.name)[0] or 'application/octet-stream'
+    response = FileResponse(
+        document.open('rb'),
+        as_attachment=False,
+        filename=f'{filename}{PurePath(document.name).suffix.lower()}',
+        content_type=content_type,
+    )
+    response['X-Content-Type-Options'] = 'nosniff'
+    response['Cache-Control'] = 'private, no-store'
+    return response
 
 
 @admin_required
@@ -135,6 +235,13 @@ def resident_create(request):
             resident.approved_at = timezone.now()
             resident.approval_reason = ''
             resident.save()
+            record_user_activity(
+                actor=request.user,
+                action=UserActivity.ACTION_CREATE,
+                summary=f'Registered resident {resident.full_name}',
+                target_type='resident',
+                target_id=resident.pk,
+            )
             messages.success(request, f'{resident.full_name} registered successfully.')
             return redirect('resident_list')
     else:
@@ -149,6 +256,13 @@ def resident_edit(request, pk):
         form = ResidentForm(request.POST, request.FILES, instance=resident)
         if form.is_valid():
             form.save()
+            record_user_activity(
+                actor=request.user,
+                action=UserActivity.ACTION_UPDATE,
+                summary=f'Updated resident {resident.full_name}',
+                target_type='resident',
+                target_id=resident.pk,
+            )
             messages.success(request, 'Resident updated.')
             return redirect('resident_list')
     else:
@@ -160,15 +274,18 @@ def resident_edit(request, pk):
 def resident_delete(request, pk):
     resident = get_object_or_404(Resident, pk=pk)
     if request.method == 'POST':
-        resident.is_approved = False
-        resident.approval_reason = 'Archived by admin. Record retained.'
-        resident.approved_by = request.user
-        resident.approved_at = timezone.now()
-        resident.save(update_fields=['is_approved', 'approval_reason', 'approved_by', 'approved_at', 'updated_at'])
+        resident.archive(user=request.user)
         if resident.user:
             resident.user.is_active = False
             resident.user.save(update_fields=['is_active'])
-        messages.success(request, 'Resident record archived (deactivated).')
+        record_user_activity(
+            actor=request.user,
+            action=UserActivity.ACTION_ARCHIVE,
+            summary=f'Archived resident {resident.full_name}',
+            target_type='resident',
+            target_id=resident.pk,
+        )
+        messages.success(request, 'Resident record archived.')
     return redirect('resident_list')
 
 
@@ -184,6 +301,13 @@ def resident_approve(request, pk):
         if resident.user:
             resident.user.is_active = True
             resident.user.save(update_fields=['is_active'])
+        record_user_activity(
+            actor=request.user,
+            action=UserActivity.ACTION_APPROVE,
+            summary=f'Approved resident {resident.full_name}',
+            target_type='resident',
+            target_id=resident.pk,
+        )
         messages.success(request, f'{resident.full_name} has been approved.')
     return redirect('resident_list')
 
@@ -200,6 +324,13 @@ def resident_reject(request, pk):
         if resident.user:
             resident.user.is_active = False
             resident.user.save(update_fields=['is_active'])
+        record_user_activity(
+            actor=request.user,
+            action=UserActivity.ACTION_REJECT,
+            summary=f'Rejected resident registration for {resident.full_name}',
+            target_type='resident',
+            target_id=resident.pk,
+        )
         messages.success(request, f'{resident.full_name} has been marked as pending/inactive.')
     return redirect('resident_list')
 
@@ -210,7 +341,7 @@ def resident_reject(request, pk):
 def vehicle_create(request, resident_pk):
     resident = get_object_or_404(Resident, pk=resident_pk)
     if request.method == 'POST':
-        form = VehicleForm(request.POST)
+        form = VehicleForm(request.POST, request.FILES)
         if form.is_valid():
             vehicle = form.save(commit=False)
             vehicle.resident = resident
@@ -219,7 +350,16 @@ def vehicle_create(request, resident_pk):
             vehicle.approved_at = timezone.now()
             vehicle.approval_notes = ''
             vehicle.save()
+            record_user_activity(
+                actor=request.user,
+                action=UserActivity.ACTION_CREATE,
+                summary=f'Registered vehicle {vehicle.plate_number} for {resident.full_name}',
+                target_type='vehicle',
+                target_id=vehicle.pk,
+            )
             messages.success(request, f'Vehicle {vehicle.plate_number} registered.')
+            if form.reused_from_archive:
+                messages.info(request, f'Note: plate {vehicle.plate_number} was previously used by an archived vehicle.')
             return redirect('resident_list')
     else:
         form = VehicleForm()
@@ -228,9 +368,17 @@ def vehicle_create(request, resident_pk):
 
 @admin_required
 def vehicle_delete(request, pk):
-    _ = get_object_or_404(Vehicle, pk=pk)
+    vehicle = get_object_or_404(Vehicle, pk=pk)
     if request.method == 'POST':
-        messages.warning(request, 'Delete is disabled. Vehicle record was retained.')
+        vehicle.archive(user=request.user)
+        record_user_activity(
+            actor=request.user,
+            action=UserActivity.ACTION_ARCHIVE,
+            summary=f'Archived vehicle {vehicle.plate_number}',
+            target_type='vehicle',
+            target_id=vehicle.pk,
+        )
+        messages.success(request, f'Vehicle {vehicle.plate_number} archived.')
     return redirect('resident_list')
 
 
@@ -240,7 +388,7 @@ def vehicle_approval_list(request):
     if request.method == 'POST':
         action = (request.POST.get('action') or '').strip()
         if action == 'create_vehicle':
-            vehicle_form = VehicleForm(request.POST, prefix='vehicle')
+            vehicle_form = VehicleForm(request.POST, request.FILES, prefix='vehicle')
             resident_pk = request.POST.get('resident_pk')
             resident = get_object_or_404(Resident, pk=resident_pk) if resident_pk else None
             if resident and vehicle_form.is_valid():
@@ -251,7 +399,16 @@ def vehicle_approval_list(request):
                 vehicle.approved_at = timezone.now()
                 vehicle.approval_notes = ''
                 vehicle.save()
+                record_user_activity(
+                    actor=request.user,
+                    action=UserActivity.ACTION_CREATE,
+                    summary=f'Registered vehicle {vehicle.plate_number} for {resident.full_name}',
+                    target_type='vehicle',
+                    target_id=vehicle.pk,
+                )
                 messages.success(request, f'Vehicle {vehicle.plate_number} registered for {resident.full_name}.')
+                if vehicle_form.reused_from_archive:
+                    messages.info(request, f'Note: plate {vehicle.plate_number} was previously used by an archived vehicle.')
                 return redirect('vehicle_approval_list')
             messages.error(request, 'Failed to register vehicle. Please complete all required fields.')
 
@@ -294,6 +451,13 @@ def vehicle_approve(request, pk):
         vehicle.approved_at = timezone.now()
         vehicle.approval_notes = ''
         vehicle.save(update_fields=['is_approved', 'approved_by', 'approved_at', 'approval_notes'])
+        record_user_activity(
+            actor=request.user,
+            action=UserActivity.ACTION_APPROVE,
+            summary=f'Approved vehicle {vehicle.plate_number}',
+            target_type='vehicle',
+            target_id=vehicle.pk,
+        )
         messages.success(request, f'Vehicle {vehicle.plate_number} approved.')
     return redirect(request.POST.get('next', 'vehicle_approval_list'))
 
@@ -305,5 +469,12 @@ def vehicle_reject(request, pk):
         reason = (request.POST.get('reason') or '').strip()
         vehicle.approval_notes = reason or 'Vehicle registration requirements were not satisfied.'
         vehicle.save(update_fields=['approval_notes'])
+        record_user_activity(
+            actor=request.user,
+            action=UserActivity.ACTION_REJECT,
+            summary=f'Rejected vehicle {vehicle.plate_number}',
+            target_type='vehicle',
+            target_id=vehicle.pk,
+        )
         messages.success(request, f'Pending vehicle {vehicle.plate_number} was rejected.')
     return redirect(request.POST.get('next', 'vehicle_approval_list'))

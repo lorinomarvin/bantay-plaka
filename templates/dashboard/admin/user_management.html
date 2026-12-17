@@ -29,12 +29,12 @@
       <div class="grid grid-cols-2 gap-3">
         <div class="rounded-xl border border-emerald-200 bg-emerald-50 p-4 flex flex-col items-center gap-2 text-center">
           <div class="w-10 h-10 rounded-lg bg-emerald-100 flex items-center justify-center"><i class="fa fa-file-excel text-emerald-600 text-lg"></i></div>
-          <div><p class="text-sm font-semibold text-slate-700">Excel</p><p class="text-[11px] text-slate-400">.xlsx with summary sheet</p></div>
+          <div><p class="text-sm font-semibold text-slate-700">Excel</p><p class="text-[11px] text-slate-400">.xlsx with summary and charts</p></div>
           <a href="{% url 'users_export_excel' %}" class="btn btn-sm bg-emerald-600 hover:bg-emerald-700 border-0 text-white w-full mt-1"><i class="fa fa-download mr-1"></i> Download</a>
         </div>
         <div class="rounded-xl border border-red-200 bg-red-50 p-4 flex flex-col items-center gap-2 text-center">
           <div class="w-10 h-10 rounded-lg bg-red-100 flex items-center justify-center"><i class="fa fa-file-pdf text-red-600 text-lg"></i></div>
-          <div><p class="text-sm font-semibold text-slate-700">PDF</p><p class="text-[11px] text-slate-400">Landscape A4 report</p></div>
+          <div><p class="text-sm font-semibold text-slate-700">PDF</p><p class="text-[11px] text-slate-400">Landscape A4 report with charts</p></div>
           <a href="{% url 'users_export_pdf' %}" class="btn btn-sm bg-red-600 hover:bg-red-700 border-0 text-white w-full mt-1"><i class="fa fa-download mr-1"></i> Download</a>
         </div>
       </div>
@@ -68,10 +68,10 @@
         </select>
       </div>
       <button type="submit" class="btn btn-sm bg-blue-600 hover:bg-blue-700 border-0 text-white">
-        <i class="fa fa-filter mr-1"></i> Filter
+        <i class="fa fa-magnifying-glass mr-1"></i> Search
       </button>
       {% if q or role or status %}
-        <a href="{% url 'user_management' %}" class="btn btn-ghost btn-sm text-slate-500">Clear</a>
+        <a href="{% url 'user_management' %}" class="btn btn-ghost btn-sm text-slate-500 whitespace-nowrap">Clear Search Filter</a>
       {% endif %}
     </form>
   </div>
@@ -160,12 +160,12 @@
 
 <div id="user-create-modal" class="fixed inset-0 z-50 hidden items-start sm:items-center justify-center px-4 py-6">
   <div class="absolute inset-0 bg-slate-900/50" onclick="closeUserCreateModal()"></div>
-  <div class="relative bg-white w-full max-w-lg rounded-2xl shadow-2xl flex flex-col max-h-[90vh]">
-    <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between shrink-0">
-      <h3 class="text-lg font-bold text-slate-800">Add User</h3>
-      <button type="button" class="text-slate-400 hover:text-slate-600" onclick="closeUserCreateModal()"><i class="fa fa-xmark text-xl"></i></button>
+  <div class="relative bg-white w-full max-w-lg rounded-2xl shadow-2xl form-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="user-create-title">
+    <div class="form-modal-header px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+      <h3 id="user-create-title" class="text-lg font-bold text-slate-800">Add User</h3>
+      <button type="button" class="text-slate-400 hover:text-slate-600" aria-label="Close user form" onclick="closeUserCreateModal()"><i class="fa fa-xmark text-xl"></i></button>
     </div>
-    <form method="post" action="{% url 'user_create' %}" class="px-6 py-5 space-y-3 overflow-y-auto">
+    <form method="post" action="{% url 'user_create' %}" class="form-modal-content px-6 py-5 space-y-3">
       {% csrf_token %}
       {% for field in create_form %}
         <div>
@@ -176,7 +176,7 @@
           {% if field.errors %}<p class="text-red-500 text-xs mt-1">{{ field.errors.0 }}</p>{% endif %}
         </div>
       {% endfor %}
-      <div class="pt-2 flex justify-end gap-2">
+      <div class="form-modal-actions flex justify-end gap-2">
         <button type="button" class="btn btn-ghost" onclick="closeUserCreateModal()">Cancel</button>
         <button type="submit" class="btn bg-blue-600 hover:bg-blue-700 border-0 text-white">Create User</button>
       </div>

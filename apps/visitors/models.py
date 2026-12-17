@@ -1,8 +1,26 @@
+import uuid
+from pathlib import PurePath
+
 from django.db import models
 from apps.accounts.models import User
+from apps.core.models import Archivable
+from apps.residents.storage import PrivateRegistrationDocumentStorage
+from apps.residents.validators import validate_uploaded_document
 
 
-class Visitor(models.Model):
+def visitor_id_upload_path(_instance, filename):
+    return f"visitor_documents/ids/{uuid.uuid4().hex}{PurePath(filename).suffix.lower()}"
+
+
+def visitor_or_upload_path(_instance, filename):
+    return f"visitor_documents/or/{uuid.uuid4().hex}{PurePath(filename).suffix.lower()}"
+
+
+def visitor_cr_upload_path(_instance, filename):
+    return f"visitor_documents/cr/{uuid.uuid4().hex}{PurePath(filename).suffix.lower()}"
+
+
+class Visitor(Archivable, models.Model):
     TYPE_VISITOR = 'VISITOR'
     TYPE_VERIFIED = 'VERIFIED_VISITOR'
     VISITOR_TYPE_CHOICES = [
@@ -18,6 +36,27 @@ class Visitor(models.Model):
     plate_number = models.CharField(max_length=20, blank=True, db_index=True)
     vehicle_type = models.CharField(max_length=15, blank=True)
     vehicle_type_other = models.CharField(max_length=120, blank=True)
+    valid_id_document = models.FileField(
+        upload_to=visitor_id_upload_path,
+        null=True,
+        blank=True,
+        storage=PrivateRegistrationDocumentStorage(),
+        validators=[validate_uploaded_document],
+    )
+    or_document = models.FileField(
+        upload_to=visitor_or_upload_path,
+        null=True,
+        blank=True,
+        storage=PrivateRegistrationDocumentStorage(),
+        validators=[validate_uploaded_document],
+    )
+    cr_document = models.FileField(
+        upload_to=visitor_cr_upload_path,
+        null=True,
+        blank=True,
+        storage=PrivateRegistrationDocumentStorage(),
+        validators=[validate_uploaded_document],
+    )
     visitor_type = models.CharField(
         max_length=20,
         choices=VISITOR_TYPE_CHOICES,
@@ -41,7 +80,7 @@ class Visitor(models.Model):
         return f'{self.full_name} — {self.plate_number or "No Plate"}'
 
 
-class BlacklistEntry(models.Model):
+class BlacklistEntry(Archivable, models.Model):
     TAG_WATCHLIST = 'WATCHLIST'
     TAG_HIGH_RISK = 'HIGH_RISK'
     TAG_CHOICES = [
@@ -49,7 +88,7 @@ class BlacklistEntry(models.Model):
         (TAG_HIGH_RISK, 'High Risk'),
     ]
 
-    plate_number = models.CharField(max_length=20, unique=True, db_index=True)
+    plate_number = models.CharField(max_length=20, db_index=True)
     tag = models.CharField(max_length=20, choices=TAG_CHOICES, default=TAG_WATCHLIST)
     reason = models.CharField(max_length=255)
     remarks = models.TextField()
@@ -63,6 +102,13 @@ class BlacklistEntry(models.Model):
     class Meta:
         db_table = 'blacklist_entries'
         ordering = ['-created_at']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['plate_number'],
+                condition=models.Q(is_archived=False),
+                name='unique_active_blacklist_plate',
+            ),
+        ]
 
     def __str__(self):
         return f'{self.plate_number} ({"ACTIVE" if self.is_active else "INACTIVE"})'

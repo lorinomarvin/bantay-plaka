@@ -5,7 +5,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>{% block title %}BantayPlaka{% endblock %}</title>
-  <link rel="icon" type="image/png" href="{% static 'img/bantayplaka.png' %}" />
+  <link rel="icon" type="image/png" sizes="500x500" href="{% static 'img/bantayplaka.png' %}" />
   <link href="https://cdn.jsdelivr.net/npm/daisyui@4.10.1/dist/full.min.css" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -68,6 +68,28 @@
     }
     .stat-card:hover { transform: translateY(-2px); }
 
+    .form-modal-dialog {
+      display: flex;
+      flex-direction: column;
+      max-height: min(90vh, 56rem);
+      max-height: min(90dvh, 56rem);
+      overflow: hidden;
+    }
+    .form-modal-header { flex: none; }
+    .form-modal-content {
+      min-height: 0;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+    }
+    .form-modal-actions {
+      position: sticky;
+      bottom: -1.25rem;
+      margin: 1rem -1.5rem -1.25rem;
+      padding: 0.875rem 1.5rem;
+      background: #fff;
+      border-top: 1px solid rgb(226 232 240);
+    }
+
     ::-webkit-scrollbar { width: 5px; height: 5px; }
     ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
 
@@ -85,7 +107,7 @@
     <label for="sidebar-toggle" class="btn btn-ghost btn-sm text-white">
       <i class="fa fa-bars text-lg"></i>
     </label>
-    <img src="{% static 'img/bantayplaka.png' %}" alt="BantayPlaka" class="h-8 object-contain" />
+    <img src="{% static 'img/bantayplaka.png' %}" alt="BantayPlaka" width="32" height="32" class="h-8 w-8 object-contain" />
     <div class="w-8"></div>
   </nav>
 

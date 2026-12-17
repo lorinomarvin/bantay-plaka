@@ -27,6 +27,10 @@ def _as_bool_env(name: str, default: bool = False) -> bool:
 
 SECRET_KEY = env('SECRET_KEY', default='django-insecure-change-this-in-production')
 DEBUG = env('DEBUG')
+PASSWORD_RESET_DOMAIN = env(
+    'PASSWORD_RESET_DOMAIN',
+    default='' if DEBUG else 'bantay-plaka-production-3246.up.railway.app',
+).strip()
 ALLOWED_HOSTS = env.list('ALLOWED_HOSTS', default=['127.0.0.1', 'localhost', '.up.railway.app'])
 CSRF_TRUSTED_ORIGINS = env.list('CSRF_TRUSTED_ORIGINS', default=[])
 
@@ -39,12 +43,15 @@ INSTALLED_APPS = [
     'django.contrib.messages',
     'django.contrib.staticfiles',
     # project apps
+        'apps.core',
     'apps.accounts',
     'apps.residents',
     'apps.visitors',
     'apps.logs',
     'apps.detection',
     'apps.reports',
+    'apps.archive',
+    'apps.audit.apps.AuditConfig',
     # channels
     'channels',
 ]
@@ -124,27 +131,27 @@ STATICFILES_STORAGE = 'whitenoise.storage.CompressedManifestStaticFilesStorage'
 
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
+PRIVATE_MEDIA_ROOT = BASE_DIR / 'private_media'
 MEDIA_ROOT.mkdir(parents=True, exist_ok=True)
 (MEDIA_ROOT / 'resident_ids').mkdir(parents=True, exist_ok=True)
 (MEDIA_ROOT / 'snapshots').mkdir(parents=True, exist_ok=True)
+(MEDIA_ROOT / 'snapshots' / 'plates').mkdir(parents=True, exist_ok=True)
 
 CLOUDINARY_CLOUD_NAME = env('CLOUDINARY_CLOUD_NAME', default='').strip()
 CLOUDINARY_API_KEY = env('CLOUDINARY_API_KEY', default='').strip()
 CLOUDINARY_API_SECRET = env('CLOUDINARY_API_SECRET', default='').strip()
+USE_CLOUDINARY = env.bool('USE_CLOUDINARY', default=not DEBUG)
 
-if CLOUDINARY_CLOUD_NAME and CLOUDINARY_API_KEY and CLOUDINARY_API_SECRET:
-    try:
-        import cloudinary
+if USE_CLOUDINARY and CLOUDINARY_CLOUD_NAME and CLOUDINARY_API_KEY and CLOUDINARY_API_SECRET:
+    import cloudinary
 
-        cloudinary.config(
-            cloud_name=CLOUDINARY_CLOUD_NAME,
-            api_key=CLOUDINARY_API_KEY,
-            api_secret=CLOUDINARY_API_SECRET,
-            secure=True,
-        )
-        DEFAULT_FILE_STORAGE = 'cloudinary_storage.storage.MediaCloudinaryStorage'
-    except Exception:
-        pass
+    cloudinary.config(
+        cloud_name=CLOUDINARY_CLOUD_NAME,
+        api_key=CLOUDINARY_API_KEY,
+        api_secret=CLOUDINARY_API_SECRET,
+        secure=True,
+    )
+    DEFAULT_FILE_STORAGE = 'cloudinary_storage.storage.MediaCloudinaryStorage'
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
@@ -152,20 +159,31 @@ LOGIN_URL = '/login/'
 LOGIN_REDIRECT_URL = '/dashboard/'
 LOGOUT_REDIRECT_URL = '/login/'
 
-EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend'
+EMAIL_BACKEND = env(
+    'EMAIL_BACKEND',
+    default='django.core.mail.backends.smtp.EmailBackend',
+)
 EMAIL_HOST = env('EMAIL_HOST', default='smtp.gmail.com')
 EMAIL_PORT = env.int('EMAIL_PORT', default=587)
 EMAIL_USE_TLS = env.bool('EMAIL_USE_TLS', default=True)
-EMAIL_HOST_USER = env('EMAIL_HOST_USER', default='bantayplaka@gmail.com')
-EMAIL_HOST_PASSWORD = env('EMAIL_HOST_PASSWORD', default='nisl vaek sjkh ihfw').replace(' ', '')
+EMAIL_TIMEOUT = env.int('EMAIL_TIMEOUT', default=15)
+EMAIL_HOST_USER = env('EMAIL_HOST_USER', default='')
+EMAIL_HOST_PASSWORD = env('EMAIL_HOST_PASSWORD', default='').replace(' ', '')
 DEFAULT_FROM_EMAIL = env('DEFAULT_FROM_EMAIL', default=EMAIL_HOST_USER)
+RESEND_API_KEY = env('RESEND_API_KEY', default='')
 
 # Cloud/runtime settings (safe defaults for local development)
 ANPR_DEVICE = (env('ANPR_DEVICE', default='auto') or 'auto').strip().lower()
 ANPR_FRAME_SKIP = env.int('ANPR_FRAME_SKIP', default=2)
-ANPR_RTSP_DRAIN_GRABS = env.int('ANPR_RTSP_DRAIN_GRABS', default=2)
+ANPR_RTSP_DRAIN_GRABS = env.int('ANPR_RTSP_DRAIN_GRABS', default=0)
 ANPR_STREAM_PROFILE = (env('ANPR_STREAM_PROFILE', default='sub') or 'sub').strip().lower()
-ANPR_HEARTBEAT_SECONDS = env.float('ANPR_HEARTBEAT_SECONDS', default=1.0)
+ANPR_HEARTBEAT_SECONDS = env.float('ANPR_HEARTBEAT_SECONDS', default=0.125)
+ANPR_RECORDINGS_DIR = Path(
+    env('ANPR_RECORDINGS_DIR', default=str(BASE_DIR / 'anpr_engine' / 'recordings'))
+).expanduser()
+ANPR_SNAPSHOT_DIR = Path(
+    env('ANPR_SNAPSHOT_DIR', default=str(MEDIA_ROOT / 'snapshots' / 'plates'))
+).expanduser()
 
 CAMERA_STREAM_MAX_WIDTH = env.int('CAMERA_STREAM_MAX_WIDTH', default=720)
 CAMERA_STREAM_JPEG_QUALITY = env.int('CAMERA_STREAM_JPEG_QUALITY', default=70)
@@ -190,6 +208,7 @@ ANPR_API_KEY = env('ANPR_API_KEY', default='')
 ENTRY_CAMERA_RTSP = env('ENTRY_CAMERA_RTSP', default='')
 EXIT_CAMERA_RTSP = env('EXIT_CAMERA_RTSP', default='')
 CAMERA_PREVIEW_ENABLED = env.bool('CAMERA_PREVIEW_ENABLED', default=DEBUG)
+ANPR_ALLOW_WEBCAM_HEARTBEATS = env.bool('ANPR_ALLOW_WEBCAM_HEARTBEATS', default=False)
 ANPR_INGEST_URL = env('ANPR_INGEST_URL', default='').strip()
 
 # Django Channels: Redis in cloud if REDIS_URL is configured; in-memory for local dev.

@@ -19,14 +19,14 @@
 <!-- Register Vehicle Modal -->
 <div id="approval-register-modal" class="fixed inset-0 z-50 hidden items-center justify-center px-4">
   <div class="absolute inset-0 bg-slate-900/50" onclick="closeApprovalRegisterModal()"></div>
-  <div class="relative bg-white w-full max-w-xl rounded-2xl shadow-2xl max-h-[90vh] overflow-y-auto">
-    <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
-      <h3 class="text-lg font-bold text-slate-800">Register Vehicle</h3>
-      <button type="button" class="text-slate-400 hover:text-slate-600" onclick="closeApprovalRegisterModal()">
+  <div class="relative bg-white w-full max-w-xl rounded-2xl shadow-2xl form-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="approval-register-title">
+    <div class="form-modal-header px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+      <h3 id="approval-register-title" class="text-lg font-bold text-slate-800">Register Vehicle</h3>
+      <button type="button" class="text-slate-400 hover:text-slate-600" aria-label="Close vehicle form" onclick="closeApprovalRegisterModal()">
         <i class="fa fa-xmark text-xl"></i>
       </button>
     </div>
-    <form method="post" class="px-6 py-5 space-y-3" novalidate>
+    <form method="post" enctype="multipart/form-data" class="form-modal-content px-6 py-5 space-y-3" novalidate>
       {% csrf_token %}
       <input type="hidden" name="action" value="create_vehicle">
       <div>
@@ -47,7 +47,7 @@
           {% if field.errors %}<p class="text-red-500 text-xs mt-1">{{ field.errors.0 }}</p>{% endif %}
         </div>
       {% endfor %}
-      <div class="pt-2 flex justify-end gap-2">
+      <div class="form-modal-actions flex justify-end gap-2">
         <button type="button" class="btn btn-ghost" onclick="closeApprovalRegisterModal()">Cancel</button>
         <button type="submit" class="btn bg-blue-600 hover:bg-blue-700 border-0 text-white">Save Vehicle</button>
       </div>
@@ -70,12 +70,12 @@
       <div class="grid grid-cols-2 gap-3">
         <div class="rounded-xl border border-emerald-200 bg-emerald-50 p-4 flex flex-col items-center gap-2 text-center">
           <div class="w-10 h-10 rounded-lg bg-emerald-100 flex items-center justify-center"><i class="fa fa-file-excel text-emerald-600 text-lg"></i></div>
-          <div><p class="text-sm font-semibold text-slate-700">Excel</p><p class="text-[11px] text-slate-400">.xlsx with summary sheet</p></div>
+          <div><p class="text-sm font-semibold text-slate-700">Excel</p><p class="text-[11px] text-slate-400">.xlsx with charts</p></div>
           <a href="{% url 'approvals_export_excel' %}" class="btn btn-sm bg-emerald-600 hover:bg-emerald-700 border-0 text-white w-full mt-1"><i class="fa fa-download mr-1"></i> Download</a>
         </div>
         <div class="rounded-xl border border-red-200 bg-red-50 p-4 flex flex-col items-center gap-2 text-center">
           <div class="w-10 h-10 rounded-lg bg-red-100 flex items-center justify-center"><i class="fa fa-file-pdf text-red-600 text-lg"></i></div>
-          <div><p class="text-sm font-semibold text-slate-700">PDF</p><p class="text-[11px] text-slate-400">Landscape A4 report</p></div>
+          <div><p class="text-sm font-semibold text-slate-700">PDF</p><p class="text-[11px] text-slate-400">Landscape A4 report with charts</p></div>
           <a href="{% url 'approvals_export_pdf' %}" class="btn btn-sm bg-red-600 hover:bg-red-700 border-0 text-white w-full mt-1"><i class="fa fa-download mr-1"></i> Download</a>
         </div>
       </div>
@@ -104,9 +104,9 @@
         </select>
       </div>
       <button type="submit" class="btn btn-sm bg-blue-600 hover:bg-blue-700 border-0 text-white">
-        <i class="fa fa-filter mr-1"></i> Filter
+        <i class="fa fa-magnifying-glass mr-1"></i> Search
       </button>
-      <a href="{% url 'vehicle_approval_list' %}" class="btn btn-ghost btn-sm text-slate-500">Clear</a>
+      <a href="{% url 'vehicle_approval_list' %}" class="btn btn-ghost btn-sm text-slate-500 whitespace-nowrap">Clear Search Filter</a>
     </form>
   </div>
 
@@ -126,7 +126,29 @@
         <tr class="hover:bg-slate-50 transition-colors">
           <td class="font-mono font-semibold text-slate-800">{{ vehicle.plate_number }}</td>
           <td class="text-sm text-slate-600">{{ vehicle.resident.full_name }}</td>
-          <td class="text-xs text-slate-500">{{ vehicle.get_vehicle_type_display }}{% if vehicle.color %} – {{ vehicle.color }}{% endif %}{% if vehicle.make or vehicle.model %} – {{ vehicle.make }} {{ vehicle.model }}{% endif %}</td>
+          <td class="text-xs text-slate-500">
+            {{ vehicle.get_vehicle_type_display }}{% if vehicle.color %} – {{ vehicle.color }}{% endif %}{% if vehicle.make or vehicle.model %} – {{ vehicle.make }} {{ vehicle.model }}{% endif %}
+            <div class="flex gap-2 mt-1">
+              {% if vehicle.or_document %}
+              <button type="button" class="inline-flex items-center gap-1 text-blue-700 hover:text-blue-800"
+                data-document-modal
+                data-document-url="{% url 'vehicle_registration_document' vehicle.pk 'or' %}"
+                data-document-title="OR - {{ vehicle.plate_number }}"
+              >
+                <i class="fa fa-file-image text-[10px]"></i> View OR
+              </button>
+              {% endif %}
+              {% if vehicle.cr_document %}
+              <button type="button" class="inline-flex items-center gap-1 text-blue-700 hover:text-blue-800"
+                data-document-modal
+                data-document-url="{% url 'vehicle_registration_document' vehicle.pk 'cr' %}"
+                data-document-title="CR - {{ vehicle.plate_number }}"
+              >
+                <i class="fa fa-file-image text-[10px]"></i> View CR
+              </button>
+              {% endif %}
+            </div>
+          </td>
           <td class="text-xs text-slate-400">{{ vehicle.created_at|date:"M d, Y h:i A" }}</td>
           <td>
             <div class="flex items-center gap-1 flex-wrap">
@@ -173,6 +195,27 @@
       </div>
     </div>
   {% endif %}
+</div>
+
+<!-- Registration Document Modal -->
+<div id="vehicle-document-modal" class="hidden fixed inset-0 z-[55] items-center justify-center px-4 py-6">
+  <div class="absolute inset-0 bg-slate-900/60" data-close-document-modal></div>
+  <div class="relative bg-white w-full max-w-4xl rounded-2xl shadow-2xl max-h-[92vh] flex flex-col" role="dialog" aria-modal="true" aria-labelledby="vehicle-document-title">
+    <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between shrink-0">
+      <h2 id="vehicle-document-title" class="font-semibold text-slate-800">Vehicle Document</h2>
+      <button type="button" class="text-slate-400 hover:text-slate-600" data-close-document-modal aria-label="Close document preview">
+        <i class="fa fa-xmark text-lg"></i>
+      </button>
+    </div>
+    <div class="p-4 bg-slate-50 overflow-auto flex-1 min-h-[420px]">
+      <div id="vehicle-document-loading" class="h-96 flex items-center justify-center text-sm text-slate-400">
+        <i class="fa fa-spinner fa-spin mr-2"></i> Loading document...
+      </div>
+      <img id="vehicle-document-image" alt="Vehicle registration document" class="hidden max-w-full max-h-[72vh] mx-auto rounded-lg border border-slate-200 object-contain">
+      <iframe id="vehicle-document-pdf" title="Vehicle registration PDF" class="hidden w-full h-[72vh] rounded-lg border border-slate-200 bg-white"></iframe>
+      <p id="vehicle-document-error" class="hidden h-96 items-center justify-center text-sm text-red-500">Unable to preview this document.</p>
+    </div>
+  </div>
 </div>
 
 <!-- Approve Modal -->
@@ -253,6 +296,12 @@
   const modalPlate = document.getElementById('id_vehicle-plate_number');
   const modalMake = document.getElementById('id_vehicle-make');
   const modalModel = document.getElementById('id_vehicle-model');
+  const documentModal = document.getElementById('vehicle-document-modal');
+  const documentImage = document.getElementById('vehicle-document-image');
+  const documentPdf = document.getElementById('vehicle-document-pdf');
+  const documentLoading = document.getElementById('vehicle-document-loading');
+  const documentError = document.getElementById('vehicle-document-error');
+  let documentObjectUrl = '';
   let activeRejectForm = null;
 
   window.closeApprovalRegisterModal = function () {
@@ -287,6 +336,54 @@
 
   modalVehicleType?.addEventListener('change', syncModalHints);
   syncModalHints();
+
+  function closeDocumentModal() {
+    documentModal?.classList.add('hidden');
+    documentModal?.classList.remove('flex');
+    documentImage?.classList.add('hidden');
+    documentPdf?.classList.add('hidden');
+    documentPdf?.removeAttribute('src');
+    documentImage?.removeAttribute('src');
+    if (documentObjectUrl) {
+      URL.revokeObjectURL(documentObjectUrl);
+      documentObjectUrl = '';
+    }
+  }
+
+  document.querySelectorAll('[data-document-modal]').forEach((button) => {
+    button.addEventListener('click', async () => {
+      document.getElementById('vehicle-document-title').textContent = button.dataset.documentTitle || 'Vehicle Document';
+      documentModal.classList.remove('hidden');
+      documentModal.classList.add('flex');
+      documentLoading.classList.remove('hidden');
+      documentError.classList.add('hidden');
+      documentImage.classList.add('hidden');
+      documentPdf.classList.add('hidden');
+      try {
+        const response = await fetch(button.dataset.documentUrl);
+        if (!response.ok) throw new Error('Preview unavailable');
+        const blob = await response.blob();
+        documentObjectUrl = URL.createObjectURL(blob);
+        documentLoading.classList.add('hidden');
+        if (blob.type === 'application/pdf') {
+          documentPdf.src = documentObjectUrl;
+          documentPdf.classList.remove('hidden');
+        } else if (blob.type.startsWith('image/')) {
+          documentImage.src = documentObjectUrl;
+          documentImage.classList.remove('hidden');
+        } else {
+          throw new Error('Unsupported document type');
+        }
+      } catch (error) {
+        documentLoading.classList.add('hidden');
+        documentError.classList.remove('hidden');
+        documentError.classList.add('flex');
+      }
+    });
+  });
+  document.querySelectorAll('[data-close-document-modal]').forEach((button) => {
+    button.addEventListener('click', closeDocumentModal);
+  });
 
   function closeApprove() { approveModal.classList.add('hidden'); }
   function closeReject()  { rejectModal.classList.add('hidden'); activeRejectForm = null; }
@@ -329,6 +426,7 @@
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     window.closeApprovalRegisterModal();
+    closeDocumentModal();
     closeApprove();
     closeReject();
   });

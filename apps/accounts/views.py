@@ -4,18 +4,59 @@ from django.contrib import messages
 from django.conf import settings
 from django.shortcuts import render, redirect, get_object_or_404
 from django.utils import timezone
-from django.db.models import Q
+from django.db.models import Count, Q
 from django.core.paginator import Paginator
 import datetime
 from datetime import timedelta
 
-from apps.accounts.forms import LoginForm, UserCreateForm, UserEditForm, ResidentSignupForm
+from apps.audit.models import UserActivity
+from apps.audit.services import record_user_activity
+from apps.accounts.forms import (
+    LoginForm,
+    PRIVACY_NOTICE_VERSION,
+    TERMS_VERSION,
+    UserCreateForm,
+    UserEditForm,
+    ResidentSignupForm,
+)
 from apps.accounts.models import User
-from apps.logs.models import VehicleLog, CameraFeedSnapshot
+from apps.logs.analytics import (
+    build_activity_chart_data,
+    build_traffic_mix,
+    resolve_activity_period,
+)
+from apps.logs.models import VehicleLog, CameraFeedSnapshot, UnrecognizedPlateAlert
 from apps.logs.forms import ManualLogForm
 from apps.logs.services import attach_blacklist_metadata, broadcast_log
+from apps.residents.forms import VehicleRegistrationFormSetFactory
 from apps.residents.models import Resident, Vehicle
 from apps.visitors.models import BlacklistEntry, Visitor
+
+
+def _activity_dashboard_context(request):
+    try:
+        activity_period = resolve_activity_period(
+            request.GET.get('chart_period', '7D'),
+            request.GET.get('activity_from', ''),
+            request.GET.get('activity_to', ''),
+        )
+    except ValueError as error:
+        messages.error(request, str(error))
+        activity_period = resolve_activity_period('7D')
+
+    activity_period['daily_data'] = build_activity_chart_data(
+        activity_period['activity_start'],
+        activity_period['activity_end'],
+        activity_period['activity_bucket'],
+        activity_period['activity_label_format'],
+    )
+    activity_period['traffic_period_label'] = activity_period['activity_period_label']
+    activity_period['show_comparison_toggle'] = False
+    activity_period.update(build_traffic_mix(
+        activity_period['activity_start'],
+        activity_period['activity_end'],
+    ))
+    return activity_period
 
 
 def _camera_feed_context() -> dict:
@@ -91,20 +132,61 @@ def resident_register(request):
         return redirect('dashboard')
 
     form = ResidentSignupForm()
+    vehicle_formset = VehicleRegistrationFormSetFactory(prefix='vehicles')
     if request.method == 'POST':
         form = ResidentSignupForm(request.POST, request.FILES)
-        if form.is_valid():
-            _, resident = form.save()
+        vehicle_formset = VehicleRegistrationFormSetFactory(
+            request.POST,
+            request.FILES,
+            prefix='vehicles',
+        )
+        form_valid = form.is_valid()
+        vehicles_valid = vehicle_formset.is_valid()
+        if form_valid and vehicles_valid:
+            user, resident = form.save(vehicle_formset)
+            record_user_activity(
+                actor=user,
+                action=UserActivity.ACTION_CREATE,
+                summary=f'Submitted resident registration for {resident.full_name}',
+                target_type='resident registration',
+                target_id=resident.pk,
+            )
+            vehicle_count = len(vehicle_formset.forms) - len(vehicle_formset.deleted_forms)
             messages.success(
                 request,
                 (
                     f'Registration submitted for {resident.full_name}. '
-                    'Please wait for admin approval before login and present your OR/CR requirements to HOA admin.'
+                    f'Your generated username is {user.username}. '
+                    f'{vehicle_count} vehicle registration(s) submitted. '
+                    'Please wait for admin approval before logging in.'
                 )
             )
             return redirect('login')
 
-    return render(request, 'residents/register.html', {'form': form})
+    wizard_step = 1
+    if form.errors:
+        step_one_fields = {
+            'email', 'password1', 'password2', 'first_name', 'middle_name',
+            'last_name', 'suffix', 'sex', 'birth_date',
+        }
+        step_three_fields = {'privacy_consent', 'terms_consent'}
+        if any(form.errors.get(name) for name in step_one_fields):
+            wizard_step = 1
+        elif any(form.errors.get(name) for name in step_three_fields):
+            wizard_step = 3
+        else:
+            wizard_step = 2
+    if vehicle_formset.non_form_errors() or any(vehicle_form.errors for vehicle_form in vehicle_formset.forms):
+        wizard_step = 3
+
+    return render(request, 'residents/register.html', {
+        'form': form,
+        'vehicle_formset': vehicle_formset,
+        'wizard_step': wizard_step,
+        'privacy_notice_version': PRIVACY_NOTICE_VERSION,
+        'terms_version': TERMS_VERSION,
+        'local_date': timezone.localdate(),
+    })
 
 
 @login_required
@@ -139,35 +221,24 @@ def admin_dashboard(request):
         VehicleLog.objects.select_related('logged_by').all()[:10]
     )
 
-    # 7-day chart data
-    from datetime import timedelta as _td
-    import datetime as _dt
-    def _day_range(d):
-        tz = timezone.get_current_timezone()
-        s = timezone.make_aware(_dt.datetime.combine(d, _dt.time.min), tz)
-        return s, s + _td(days=1)
-
-    daily_data = []
-    for i in range(6, -1, -1):
-        d = today - _td(days=i)
-        d_start, d_end = _day_range(d)
-        day_qs = VehicleLog.objects.filter(timestamp__gte=d_start, timestamp__lt=d_end)
-        daily_data.append({
-            'label': d.strftime('%a'),
-            'time_in': day_qs.filter(status=VehicleLog.STATUS_IN).count(),
-            'time_out': day_qs.filter(status=VehicleLog.STATUS_OUT).count(),
-        })
+    activity_context = _activity_dashboard_context(request)
 
     context = {
         'total_residents': Resident.objects.count(),
         'total_vehicles': Vehicle.objects.count(),
         'total_guards': User.objects.filter(role=User.ROLE_GUARD, is_active=True).count(),
         'pending_residents': Resident.objects.filter(is_approved=False).count(),
+        'pending_vehicle_approvals': Vehicle.objects.filter(
+            is_approved=False,
+            approval_notes='',
+        ).count(),
         'today_in': VehicleLog.objects.filter(timestamp__gte=day_start, timestamp__lt=day_end, status=VehicleLog.STATUS_IN).count(),
         'today_out': VehicleLog.objects.filter(timestamp__gte=day_start, timestamp__lt=day_end, status=VehicleLog.STATUS_OUT).count(),
         'recent_logs': recent_logs,
-        'daily_data': daily_data,
+        'latest_unrecognized_alerts': UnrecognizedPlateAlert.objects.select_related('recording')[:3],
+        'unrecognized_alert_count': UnrecognizedPlateAlert.objects.count(),
     }
+    context.update(activity_context)
     return render(request, 'dashboard/admin/index.html', context)
 
 
@@ -208,7 +279,14 @@ def user_create(request):
     if request.method == 'POST':
         form = UserCreateForm(request.POST)
         if form.is_valid():
-            form.save()
+            user = form.save()
+            record_user_activity(
+                actor=request.user,
+                action=UserActivity.ACTION_CREATE,
+                summary=f'Created {user.get_role_display().lower()} account {user.username}',
+                target_type='account',
+                target_id=user.pk,
+            )
             messages.success(request, 'User created successfully.')
             return redirect('user_management')
     else:
@@ -223,6 +301,13 @@ def user_edit(request, pk):
         form = UserEditForm(request.POST, instance=user)
         if form.is_valid():
             form.save()
+            record_user_activity(
+                actor=request.user,
+                action=UserActivity.ACTION_UPDATE,
+                summary=f'Updated account {user.username}',
+                target_type='account',
+                target_id=user.pk,
+            )
             messages.success(request, 'User updated successfully.')
             return redirect('user_management')
     else:
@@ -237,6 +322,13 @@ def user_toggle_active(request, pk):
         user.is_active = not user.is_active
         user.save()
         state = 'activated' if user.is_active else 'deactivated'
+        record_user_activity(
+            actor=request.user,
+            action=UserActivity.ACTION_ACTIVATE if user.is_active else UserActivity.ACTION_DEACTIVATE,
+            summary=f'{state.capitalize()} account {user.username}',
+            target_type='account',
+            target_id=user.pk,
+        )
         messages.success(request, f'User {user.get_full_name()} has been {state}.')
     return redirect('user_management')
 
@@ -248,6 +340,13 @@ def user_delete(request, pk):
         name = user.get_full_name() or user.username
         user.is_active = False
         user.save(update_fields=['is_active'])
+        record_user_activity(
+            actor=request.user,
+            action=UserActivity.ACTION_DEACTIVATE,
+            summary=f'Deactivated account {user.username}',
+            target_type='account',
+            target_id=user.pk,
+        )
         messages.success(request, f'User "{name}" has been deactivated.')
     return redirect('user_management')
 
@@ -294,12 +393,19 @@ def guard_dashboard(request):
                     log.visitor_name = known_visitor.full_name if known_visitor else ''
 
                 log.save()
+                record_user_activity(
+                    actor=request.user,
+                    action=UserActivity.ACTION_CREATE,
+                    summary=f'Manual vehicle log added for {log.plate_number} ({log.get_status_display()})',
+                    target_type='vehicle log',
+                    target_id=log.pk,
+                )
                 broadcast_log(log)
                 if blacklist_entry:
-                    blacklist_note = blacklist_entry.remarks or blacklist_entry.reason or 'Blacklisted plate.'
+                    blacklist_note = blacklist_entry.remarks or blacklist_entry.reason or 'Blocklisted plate.'
                     messages.warning(
                         request,
-                        f'Log entry saved for {log.plate_number}. Plate is blacklisted: {blacklist_note}'
+                        f'Log entry saved for {log.plate_number}. Plate is on the blocklist: {blacklist_note}'
                     )
                 else:
                     messages.success(request, f'Log entry saved for {log.plate_number}.')
@@ -309,10 +415,14 @@ def guard_dashboard(request):
     recent_logs = attach_blacklist_metadata(
         VehicleLog.objects.select_related('logged_by').all()[:10]
     )
+    activity_context = _activity_dashboard_context(request)
     context = {
         'recent_logs': recent_logs,
         'manual_form': manual_form,
+        'latest_unrecognized_alerts': UnrecognizedPlateAlert.objects.select_related('recording')[:3],
+        'unrecognized_alert_count': UnrecognizedPlateAlert.objects.count(),
     }
+    context.update(activity_context)
     context.update(_camera_feed_context())
     return render(request, 'dashboard/guard/index.html', context)
 
@@ -334,6 +444,9 @@ def resident_dashboard(request):
 
     vehicles = list(resident.vehicles.all())
     plates = [v.plate_number for v in vehicles if v.plate_number]
+    today = timezone.localdate()
+    today_start = timezone.make_aware(datetime.datetime.combine(today, datetime.time.min))
+    tomorrow_start = today_start + datetime.timedelta(days=1)
     active_blacklist = list(
         BlacklistEntry.objects.filter(plate_number__in=plates, is_active=True).order_by('-updated_at')
     )
@@ -342,11 +455,15 @@ def resident_dashboard(request):
         vehicle.blacklist_entry = bl_map.get((vehicle.plate_number or '').upper())
 
     logs_qs = VehicleLog.objects.filter(plate_number__in=plates).order_by('-timestamp')
-    logs = logs_qs[:10]
+    logs = logs_qs[:5]
+    today_log_count = logs_qs.filter(
+        timestamp__gte=today_start,
+        timestamp__lt=tomorrow_start,
+    ).count()
 
     if active_blacklist:
         resident_status = 'BLACKLISTED'
-        resident_status_reason = active_blacklist[0].remarks or active_blacklist[0].reason or 'Resident has a blacklisted vehicle.'
+        resident_status_reason = active_blacklist[0].remarks or active_blacklist[0].reason or 'Resident has a blocklisted vehicle.'
     elif resident.is_approved:
         resident_status = 'APPROVED'
         resident_status_reason = 'Approved by admin.'
@@ -362,6 +479,9 @@ def resident_dashboard(request):
         'vehicles': vehicles,
         'logs': logs,
         'active_blacklist': active_blacklist,
+        'approved_vehicle_count': sum(1 for vehicle in vehicles if vehicle.is_approved),
+        'pending_vehicle_count': sum(1 for vehicle in vehicles if not vehicle.is_approved),
+        'today_log_count': today_log_count,
         'resident_status': resident_status,
         'resident_status_reason': resident_status_reason,
         'now_local': timezone.localtime(),
@@ -387,6 +507,8 @@ def resident_vehicles(request):
     context = {
         'resident': resident,
         'vehicles': vehicles,
+        'pending_vehicle_count': sum(1 for vehicle in vehicles if not vehicle.is_approved),
+        'active_blacklist_count': len(active_blacklist),
         'now_local': timezone.localtime(),
     }
     return render(request, 'dashboard/resident/vehicles.html', context)
@@ -415,12 +537,12 @@ def resident_profile(request):
     if not request.user.is_resident():
         return redirect('dashboard')
 
-    resident = get_object_or_404(Resident, user=request.user)
+    resident = get_object_or_404(Resident.objects.select_related('user'), user=request.user)
     plates = list(resident.vehicles.values_list('plate_number', flat=True))
     active_blacklist = BlacklistEntry.objects.filter(plate_number__in=plates, is_active=True).order_by('-updated_at')
     if active_blacklist.exists():
         resident_status = 'BLACKLISTED'
-        resident_status_reason = active_blacklist.first().remarks or active_blacklist.first().reason or 'Resident has a blacklisted vehicle.'
+        resident_status_reason = active_blacklist.first().remarks or active_blacklist.first().reason or 'Resident has a blocklisted vehicle.'
     elif resident.is_approved:
         resident_status = 'APPROVED'
         resident_status_reason = 'Approved by admin.'
@@ -433,6 +555,8 @@ def resident_profile(request):
 
     context = {
         'resident': resident,
+        'vehicle_count': resident.vehicles.count(),
+        'pending_vehicle_count': resident.vehicles.filter(is_approved=False).count(),
         'resident_status': resident_status,
         'resident_status_reason': resident_status_reason,
         'now_local': timezone.localtime(),

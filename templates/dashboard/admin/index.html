@@ -13,6 +13,33 @@
   <p class="text-slate-500 text-sm mt-0.5">Overview of residents, guards, approvals, and gate activity.</p>
 </div>
 
+{% if latest_unrecognized_alerts %}
+<section class="page-card border-l-4 border-amber-400 mb-6 p-4">
+  <div class="flex items-center justify-between gap-3 mb-3">
+    <div>
+      <h2 class="font-semibold text-amber-800"><i class="fa fa-triangle-exclamation mr-1"></i> Plate Recognition Alerts</h2>
+      <p class="text-xs text-slate-500">{{ unrecognized_alert_count }} vehicle clip{{ unrecognized_alert_count|pluralize }} have no readable plate.</p>
+    </div>
+    <a href="{% url 'alert_gallery' %}" class="text-sm text-blue-600 hover:text-blue-700 font-medium">View all alerts &rarr;</a>
+  </div>
+  <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+    {% for alert in latest_unrecognized_alerts %}
+    <a href="{% url 'alert_gallery' %}" class="flex items-center gap-3 rounded-lg bg-amber-50 p-3 hover:bg-amber-100">
+      {% if alert.snapshot %}
+      <img src="{{ alert.snapshot.url }}" alt="" class="h-14 w-20 rounded object-cover">
+      {% else %}
+      <span class="h-14 w-20 rounded bg-amber-100 flex items-center justify-center text-amber-600"><i class="fa fa-triangle-exclamation"></i></span>
+      {% endif %}
+      <span class="min-w-0">
+        <span class="block text-sm font-semibold text-slate-700">{{ alert.get_camera_role_display }} &middot; Plate unreadable</span>
+        <span class="block text-xs text-slate-500">{{ alert.created_at|date:"M d, h:i A" }}</span>
+      </span>
+    </a>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
 <!-- Stats -->
 <div class="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
   <a href="{% url 'resident_list' %}" class="stat-card block">
@@ -86,10 +113,7 @@
 <!-- Recent Gate Log -->
 <div class="grid lg:grid-cols-3 gap-6 mb-6">
   <div class="lg:col-span-2 page-card p-5">
-    <h2 class="font-semibold text-slate-800 mb-4">7-Day Activity</h2>
-    <div class="h-64">
-      <canvas id="activityChart"></canvas>
-    </div>
+    {% include 'partials/dashboard_activity_chart.html' %}
   </div>
   <div class="page-card p-5 flex flex-col justify-center gap-4">
     <a href="{% url 'log_list' %}" class="flex items-center gap-3 p-3 rounded-lg bg-blue-50 hover:bg-blue-100 transition-colors">
@@ -98,7 +122,7 @@
     </a>
     <a href="{% url 'vehicle_approval_list' %}" class="flex items-center gap-3 p-3 rounded-lg bg-amber-50 hover:bg-amber-100 transition-colors">
       <i class="fa fa-car-side text-amber-600 w-5 text-center"></i>
-      <span class="text-sm font-medium text-amber-700">Vehicle Approvals <span class="ml-1 font-bold">{{ pending_residents }}</span></span>
+      <span class="text-sm font-medium text-amber-700">Vehicle Approvals <span class="ml-1 font-bold">{{ pending_vehicle_approvals }}</span></span>
     </a>
     <a href="{% url 'report_dashboard' %}" class="flex items-center gap-3 p-3 rounded-lg bg-violet-50 hover:bg-violet-100 transition-colors">
       <i class="fa fa-chart-bar text-violet-600 w-5 text-center"></i>
@@ -106,10 +130,14 @@
     </a>
     <a href="{% url 'blacklist_list' %}" class="flex items-center gap-3 p-3 rounded-lg bg-red-50 hover:bg-red-100 transition-colors">
       <i class="fa fa-ban text-red-600 w-5 text-center"></i>
-      <span class="text-sm font-medium text-red-700">Blacklist</span>
+      <span class="text-sm font-medium text-red-700">Blocklist</span>
     </a>
   </div>
 </div>
+
+{% include 'partials/traffic_mix_charts.html' %}
+
+{% include 'logs/partials/media_preview_modal.html' %}
 
 <div class="page-card">
   <div class="flex items-center justify-between px-5 py-4 border-b border-slate-100">
@@ -123,7 +151,7 @@
           <th class="font-semibold">Plate</th>
           <th class="font-semibold">Name</th>
           <th class="font-semibold">Type</th>
-          <th class="font-semibold">Remarks</th>
+          <th class="font-semibold">Evidence</th>
           <th class="font-semibold">Status</th>
           <th class="font-semibold">Source</th>
           <th class="font-semibold">Timestamp</th>
@@ -142,27 +170,5 @@
 {% endblock %}
 
 {% block extra_scripts %}
-<script>
-(function() {
-  const data = {{ daily_data|safe }};
-  new Chart(document.getElementById('activityChart'), {
-    type: 'bar',
-    data: {
-      labels: data.map(d => d.label),
-      datasets: [
-        { label: 'Time In', data: data.map(d => d.time_in), backgroundColor: '#3b82f6', borderRadius: 4, barPercentage: 0.7 },
-        { label: 'Time Out', data: data.map(d => d.time_out), backgroundColor: '#ef4444', borderRadius: 4, barPercentage: 0.7 },
-      ]
-    },
-    options: {
-      responsive: true, maintainAspectRatio: false,
-      plugins: { legend: { position: 'bottom', labels: { usePointStyle: true, pointStyle: 'circle', padding: 20, font: { size: 12 } } } },
-      scales: {
-        y: { beginAtZero: true, ticks: { stepSize: 1, font: { size: 11 }, color: '#94a3b8' }, grid: { color: '#f1f5f9' } },
-        x: { ticks: { font: { size: 11 }, color: '#94a3b8' }, grid: { display: false } }
-      }
-    }
-  });
-})();
-</script>
+{% include 'partials/websocket_listener.html' %}
 {% endblock %}

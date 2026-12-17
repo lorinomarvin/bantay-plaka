@@ -1,16 +1,22 @@
+import datetime
+import mimetypes
+from pathlib import PurePath
+
 from django.contrib.auth.decorators import login_required
 from django.contrib import messages
-from django.shortcuts import render, redirect, get_object_or_404
 from django.core.paginator import Paginator
 from django.db.models import Q
-import datetime
+from django.http import FileResponse, Http404, HttpResponseForbidden
+from django.shortcuts import render, redirect, get_object_or_404
 from django.utils import timezone
 
+from apps.audit.models import UserActivity
+from apps.audit.services import audit_export, record_user_activity
 from apps.visitors.models import Visitor, BlacklistEntry
 from apps.visitors.forms import VisitorForm, BlacklistEntryForm, VisitorEditForm
 from apps.logs.models import VehicleLog
 from apps.logs.services import broadcast_log
-from apps.export_helpers import build_excel_response, build_pdf_response
+from apps.export_helpers import build_excel_response, build_export_chart_data, build_pdf_response
 
 
 def _is_blacklisted(plate_number: str) -> bool:
@@ -27,16 +33,23 @@ def visitor_log_entry(request):
         return redirect('resident_dashboard')
 
     if request.method == 'POST':
-        form = VisitorForm(request.POST)
+        form = VisitorForm(request.POST, request.FILES)
         if form.is_valid():
             visitor = form.save(commit=False)
 
             if _is_blacklisted(visitor.plate_number):
-                messages.error(request, f'Plate {visitor.plate_number} is blacklisted. Entry blocked.')
+                messages.error(request, f'Plate {visitor.plate_number} is on the blocklist. Entry blocked.')
                 return redirect('visitor_log_entry')
 
             visitor.logged_by = request.user
             visitor.save()
+            record_user_activity(
+                actor=request.user,
+                action=UserActivity.ACTION_CREATE,
+                summary=f'Added {visitor.get_visitor_type_display().lower()} {visitor.full_name}',
+                target_type='visitor',
+                target_id=visitor.pk,
+            )
 
             # create vehicle log time-in
             status = form.cleaned_data.get('status', VehicleLog.STATUS_IN)
@@ -70,14 +83,21 @@ def visitor_list(request):
     if request.method == 'POST':
         action = (request.POST.get('action') or '').strip()
         if action == 'create_visitor':
-            visitor_form = VisitorForm(request.POST, prefix='visitor')
+            visitor_form = VisitorForm(request.POST, request.FILES, prefix='visitor')
             if visitor_form.is_valid():
                 visitor = visitor_form.save(commit=False)
                 if _is_blacklisted(visitor.plate_number):
-                    messages.error(request, f'Plate {visitor.plate_number} is blacklisted. Entry blocked.')
+                    messages.error(request, f'Plate {visitor.plate_number} is on the blocklist. Entry blocked.')
                 else:
                     visitor.logged_by = request.user
                     visitor.save()
+                    record_user_activity(
+                        actor=request.user,
+                        action=UserActivity.ACTION_CREATE,
+                        summary=f'Added {visitor.get_visitor_type_display().lower()} {visitor.full_name}',
+                        target_type='visitor',
+                        target_id=visitor.pk,
+                    )
 
                     status = visitor_form.cleaned_data.get('status', VehicleLog.STATUS_IN)
                     log = VehicleLog.objects.create(
@@ -136,29 +156,84 @@ def visitor_edit(request, pk):
 
     visitor = get_object_or_404(Visitor, pk=pk)
     if request.method == 'POST':
-        form = VisitorEditForm(request.POST, instance=visitor)
+        form = VisitorEditForm(request.POST, request.FILES, instance=visitor)
         if form.is_valid():
             form.save()
+            record_user_activity(
+                actor=request.user,
+                action=UserActivity.ACTION_UPDATE,
+                summary=f'Updated visitor {visitor.full_name}',
+                target_type='visitor',
+                target_id=visitor.pk,
+            )
             messages.success(request, f'Visitor {visitor.full_name} updated.')
         else:
-            messages.error(request, 'Failed to update visitor entry.')
+            errors = ' '.join(
+                f'{form.fields[field_name].label}: {", ".join(error_list)}'
+                for field_name, error_list in form.errors.items()
+                if field_name in form.fields
+            )
+            messages.error(
+                request,
+                f'Failed to update visitor entry. Check required fields and uploaded documents. {errors}',
+            )
 
     return redirect(request.POST.get('next', 'visitor_list'))
 
 
 @login_required
-def visitor_delete(request, pk):
+def visitor_document(request, pk, document_type):
+    if request.user.is_resident():
+        return HttpResponseForbidden('You do not have permission to view this document.')
+
+    document_fields = {
+        'id': 'valid_id_document',
+        'or': 'or_document',
+        'cr': 'cr_document',
+    }
+    field_name = document_fields.get(document_type)
+    if not field_name:
+        raise Http404('Visitor document not found.')
+
+    visitor = get_object_or_404(Visitor, pk=pk)
+    document = getattr(visitor, field_name)
+    if not document:
+        raise Http404('Visitor document not found.')
+
+    content_type = mimetypes.guess_type(document.name)[0] or 'application/octet-stream'
+    response = FileResponse(
+        document.open('rb'),
+        as_attachment=False,
+        filename=f'visitor-{document_type}{PurePath(document.name).suffix.lower()}',
+        content_type=content_type,
+    )
+    response['X-Content-Type-Options'] = 'nosniff'
+    response['Cache-Control'] = 'private, no-store'
+    return response
+
+
+@login_required
+def visitor_archive(request, pk):
     if request.user.is_resident():
         messages.error(request, 'Access denied.')
         return redirect('resident_dashboard')
 
-    _ = get_object_or_404(Visitor, pk=pk)
     if request.method == 'POST':
-        messages.warning(request, 'Delete is disabled. Visitor entry was retained.')
+        visitor = get_object_or_404(Visitor, pk=pk)
+        visitor.archive(user=request.user)
+        record_user_activity(
+            actor=request.user,
+            action=UserActivity.ACTION_ARCHIVE,
+            summary=f'Archived visitor {visitor.full_name}',
+            target_type='visitor',
+            target_id=visitor.pk,
+        )
+        messages.success(request, f'Visitor {visitor.full_name} archived.')
     return redirect(request.POST.get('next', 'visitor_list'))
 
 
 @login_required
+@audit_export('visitor list (Excel)')
 def visitor_export_excel(request):
     if request.user.is_resident():
         messages.error(request, 'Access denied.')
@@ -214,10 +289,12 @@ def visitor_export_excel(request):
             ('Verified Visitor', sum(1 for r in rows if r[2] == 'Verified Visitor')),
         ],
         date_from=date_q,
+        chart_data=build_export_chart_data(rows, 2, 7, 'Visitors by Type'),
     )
 
 
 @login_required
+@audit_export('visitor list (PDF)')
 def visitor_export_pdf(request):
     if request.user.is_resident():
         messages.error(request, 'Access denied.')
@@ -259,6 +336,7 @@ def visitor_export_pdf(request):
             timezone.localtime(visitor.created_at).strftime('%Y-%m-%d %H:%M:%S') if visitor.created_at else '—',
         ])
 
+    chart_data = build_export_chart_data(rows, 1, 5, 'Visitors by Type')
     return build_pdf_response(
         'bantayplaka_visitors', 'Bantay Plaka — Visitors Report',
         headers=['Name', 'Type', 'Plate', 'Purpose', 'Host', 'Timestamp'],
@@ -266,10 +344,12 @@ def visitor_export_pdf(request):
         rows=rows,
         mono_col_idx=2,
         date_from=date_q,
+        chart_data=chart_data,
     )
 
 
 @login_required
+@audit_export('blocklist report (Excel)')
 def blacklist_export_excel(request):
     if request.user.is_resident():
         messages.error(request, 'Access denied.')
@@ -311,7 +391,7 @@ def blacklist_export_excel(request):
         ])
 
     return build_excel_response(
-        'bantayplaka_blacklist', 'Blacklist',
+        'bantayplaka_blocklist', 'Blocklist',
         headers=['#', 'Plate', 'Tag', 'Reason', 'Remarks', 'Status', 'Created By', 'Created At'],
         col_widths=[5, 14, 16, 28, 36, 12, 20, 20],
         rows=rows,
@@ -324,10 +404,12 @@ def blacklist_export_excel(request):
             ('High Risk', sum(1 for r in rows if r[2] == 'High Risk')),
             ('Watchlist', sum(1 for r in rows if r[2] == 'Watchlist')),
         ],
+        chart_data=build_export_chart_data(rows, 2, 7, 'Blocklist by Risk Tag'),
     )
 
 
 @login_required
+@audit_export('blocklist report (PDF)')
 def blacklist_export_pdf(request):
     if request.user.is_resident():
         messages.error(request, 'Access denied.')
@@ -367,13 +449,15 @@ def blacklist_export_pdf(request):
             timezone.localtime(entry.created_at).strftime('%Y-%m-%d %H:%M:%S') if entry.created_at else '—',
         ])
 
+    chart_data = build_export_chart_data(rows, 1, 6, 'Blocklist by Risk Tag')
     return build_pdf_response(
-        'bantayplaka_blacklist', 'Bantay Plaka — Blacklist Report',
+        'bantayplaka_blocklist', 'Bantay Plaka — Blocklist Report',
         headers=['Plate', 'Tag', 'Reason', 'Remarks', 'Status', 'Created By', 'Created At'],
         col_widths_mm=[26, 22, 40, 64, 18, 34, 34],
         rows=rows,
         mono_col_idx=0,
         highlight_fn=lambda r: r[1] == 'High Risk' and r[4] == 'Active',
+        chart_data=chart_data,
     )
 
 
@@ -403,14 +487,28 @@ def blacklist_list(request):
                 }
             )
             if created:
-                messages.success(request, f'Plate {entry.plate_number} added to blacklist.')
+                record_user_activity(
+                    actor=request.user,
+                    action=UserActivity.ACTION_CREATE,
+                    summary=f'Added blocklist entry for {entry.plate_number}',
+                    target_type='blocklist',
+                    target_id=entry.pk,
+                )
+                messages.success(request, f'Plate {entry.plate_number} added to the blocklist.')
             else:
                 entry.tag = form.cleaned_data.get('tag', entry.tag)
                 entry.reason = form.cleaned_data['reason']
                 entry.remarks = form.cleaned_data['remarks']
                 entry.is_active = True
                 entry.save(update_fields=['tag', 'reason', 'remarks', 'is_active', 'updated_at'])
-                messages.success(request, f'Plate {entry.plate_number} is now active in blacklist.')
+                record_user_activity(
+                    actor=request.user,
+                    action=UserActivity.ACTION_UPDATE,
+                    summary=f'Reactivated/updated blocklist entry for {entry.plate_number}',
+                    target_type='blocklist',
+                    target_id=entry.pk,
+                )
+                messages.success(request, f'Plate {entry.plate_number} is now active on the blocklist.')
             return redirect('blacklist_list')
 
     tag_q = request.GET.get('tag', '').strip()
@@ -457,7 +555,14 @@ def blacklist_toggle(request, pk):
         entry.is_active = not entry.is_active
         entry.save(update_fields=['is_active', 'updated_at'])
         state = 'activated' if entry.is_active else 'deactivated'
-        messages.success(request, f'Blacklist entry for {entry.plate_number} {state}.')
+        record_user_activity(
+            actor=request.user,
+            action=UserActivity.ACTION_ACTIVATE if entry.is_active else UserActivity.ACTION_DEACTIVATE,
+            summary=f'{state.capitalize()} blocklist entry for {entry.plate_number}',
+            target_type='blocklist',
+            target_id=entry.pk,
+        )
+        messages.success(request, f'Blocklist entry for {entry.plate_number} {state}.')
     return redirect(request.POST.get('next', 'blacklist_list'))
 
 
@@ -476,9 +581,16 @@ def blacklist_edit(request, pk):
         form = BlacklistEntryForm(request.POST, instance=entry)
         if form.is_valid():
             form.save()
-            messages.success(request, f'Blacklist entry for {entry.plate_number} updated.')
+            record_user_activity(
+                actor=request.user,
+                action=UserActivity.ACTION_UPDATE,
+                summary=f'Updated blocklist entry for {entry.plate_number}',
+                target_type='blocklist',
+                target_id=entry.pk,
+            )
+            messages.success(request, f'Blocklist entry for {entry.plate_number} updated.')
         else:
-            messages.error(request, 'Failed to update blacklist entry.')
+            messages.error(request, 'Failed to update blocklist entry.')
     return redirect(request.POST.get('next', 'blacklist_list'))
 
 
@@ -496,5 +608,36 @@ def blacklist_cancel(request, pk):
     if request.method == 'POST':
         entry.is_active = False
         entry.save(update_fields=['is_active', 'updated_at'])
-        messages.success(request, f'Blacklist for {entry.plate_number} cancelled.')
+        record_user_activity(
+            actor=request.user,
+            action=UserActivity.ACTION_DEACTIVATE,
+            summary=f'Cancelled blocklist entry for {entry.plate_number}',
+            target_type='blocklist',
+            target_id=entry.pk,
+        )
+        messages.success(request, f'Blocklist entry for {entry.plate_number} cancelled.')
+    return redirect(request.POST.get('next', 'blacklist_list'))
+
+
+@login_required
+def blacklist_archive(request, pk):
+    if request.user.is_resident():
+        messages.error(request, 'Access denied.')
+        return redirect('resident_dashboard')
+
+    if not (request.user.is_admin() or request.user.is_guard()):
+        messages.error(request, 'Access denied.')
+        return redirect('dashboard')
+
+    entry = get_object_or_404(BlacklistEntry, pk=pk)
+    if request.method == 'POST':
+        entry.archive(user=request.user)
+        record_user_activity(
+            actor=request.user,
+            action=UserActivity.ACTION_ARCHIVE,
+            summary=f'Archived blocklist entry for {entry.plate_number}',
+            target_type='blocklist',
+            target_id=entry.pk,
+        )
+        messages.success(request, f'Blocklist entry for {entry.plate_number} archived.')
     return redirect(request.POST.get('next', 'blacklist_list'))

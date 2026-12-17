@@ -3,18 +3,18 @@
 {% block breadcrumb %}Resident &raquo; Profile{% endblock %}
 
 {% block content %}
-<div class="mb-6">
-  <h1 class="text-2xl font-bold text-slate-800">Profile</h1>
+<div class="mb-5 sm:mb-6">
+  <h1 class="text-xl sm:text-2xl font-bold text-slate-800">Profile</h1>
   <p class="text-slate-500 text-sm mt-0.5">Your account information and approval status.</p>
 </div>
 
-<div class="grid lg:grid-cols-3 gap-5">
-  <div class="lg:col-span-1 page-card p-5">
+<div class="grid lg:grid-cols-3 gap-3 sm:gap-5">
+  <div class="lg:col-span-1 page-card p-4 sm:p-5">
     <h2 class="font-semibold text-slate-800 mb-3">Status</h2>
     {% if resident_status == 'APPROVED' %}
       <span class="inline-flex items-center px-3 py-1 rounded-full bg-emerald-100 text-emerald-700 text-xs font-semibold">Approved</span>
     {% elif resident_status == 'BLACKLISTED' %}
-      <span class="inline-flex items-center px-3 py-1 rounded-full bg-red-100 text-red-700 text-xs font-semibold">Blacklisted</span>
+      <span class="inline-flex items-center px-3 py-1 rounded-full bg-red-100 text-red-700 text-xs font-semibold">Blocklisted</span>
     {% elif resident_status == 'NOT_APPROVED' %}
       <span class="inline-flex items-center px-3 py-1 rounded-full bg-amber-100 text-amber-700 text-xs font-semibold">Not Approved</span>
     {% else %}
@@ -23,28 +23,45 @@
 
     <p class="text-sm text-slate-600 mt-3">{{ resident_status_reason }}</p>
     <p class="text-xs text-slate-400 mt-2">Updated {{ now_local|date:"M d, Y h:i A" }}</p>
+    <div class="mt-5 pt-4 border-t border-slate-100">
+      <h3 class="text-sm font-semibold text-slate-800">Resident account</h3>
+      <p class="text-sm text-slate-600 mt-2">Vehicle registrations: <span class="font-medium text-slate-800">{{ vehicle_count }}</span></p>
+      <p class="text-sm text-slate-600 mt-1">Pending vehicle approvals: <span class="font-medium text-slate-800">{{ pending_vehicle_count }}</span></p>
+    </div>
   </div>
 
-  <div class="lg:col-span-2 page-card p-5">
-    <h2 class="font-semibold text-slate-800 mb-4">Resident Information</h2>
-    <div class="grid md:grid-cols-2 gap-4 text-sm text-slate-700">
-      <p><span class="text-slate-500">Full Name:</span> {{ resident.full_name }}</p>
-      <p><span class="text-slate-500">Sex:</span> {{ resident.get_sex_display|default:'Not set' }}</p>
-      <p><span class="text-slate-500">Birth Date:</span> {{ resident.birth_date|date:"F d, Y"|default:'Not set' }}</p>
-      <p><span class="text-slate-500">Age:</span> {{ resident.age|default:'Not set' }}</p>
-      <p><span class="text-slate-500">Contact Number:</span> {{ resident.contact_number|default:'Not set' }}</p>
-      <p><span class="text-slate-500">Valid ID Type:</span> {{ resident.get_valid_id_type_display|default:'Not set' }}</p>
-      <p class="md:col-span-2"><span class="text-slate-500">Address:</span> {{ resident.street_number }} {{ resident.street_name }}{% if resident.street_number or resident.street_name %}, {% endif %}{{ resident.address }}</p>
+  <div class="lg:col-span-2 page-card p-4 sm:p-5">
+    <h2 class="font-semibold text-slate-800 mb-4">Account Information</h2>
+    <div class="grid sm:grid-cols-2 gap-x-4 gap-y-3 sm:gap-4 text-sm">
+      <p class="min-w-0"><span class="block text-xs text-slate-500">Username</span><span class="font-medium text-slate-800 break-all">{{ request.user.username|default:'Not set' }}</span></p>
+      <p class="min-w-0"><span class="block text-xs text-slate-500">Email address</span><span class="font-medium text-slate-800 break-all">{{ request.user.email|default:'Not set' }}</span></p>
+      <p class="min-w-0"><span class="block text-xs text-slate-500">Account type</span><span class="font-medium text-slate-800">{{ request.user.get_role_display }}</span></p>
+      <p class="min-w-0"><span class="block text-xs text-slate-500">Account created</span><span class="font-medium text-slate-800">{{ request.user.date_joined|date:"F d, Y" }}</span></p>
     </div>
 
-    {% if resident.has_valid_id_image %}
+    <h2 class="font-semibold text-slate-800 mt-6 sm:mt-7 mb-4">Resident Information</h2>
+    <div class="grid sm:grid-cols-2 gap-x-4 gap-y-3 sm:gap-4 text-sm">
+      <p class="min-w-0"><span class="block text-xs text-slate-500">Full name</span><span class="font-medium text-slate-800 break-words">{{ resident.full_name }}</span></p>
+      <p><span class="block text-xs text-slate-500">Sex</span><span class="font-medium text-slate-800">{{ resident.get_sex_display|default:'Not set' }}</span></p>
+      <p><span class="block text-xs text-slate-500">Birth date</span><span class="font-medium text-slate-800">{{ resident.birth_date|date:"F d, Y"|default:'Not set' }}</span></p>
+      <p><span class="block text-xs text-slate-500">Age</span><span class="font-medium text-slate-800">{{ resident.age|default:'Not set' }}</span></p>
+      <p><span class="block text-xs text-slate-500">Mobile number</span><span class="font-medium text-slate-800">{{ resident.contact_number|default:'Not set' }}</span></p>
+      <p><span class="block text-xs text-slate-500">Telephone</span><span class="font-medium text-slate-800">{{ resident.telephone_number|default:'Not set' }}</span></p>
+      <p><span class="block text-xs text-slate-500">Valid ID type</span><span class="font-medium text-slate-800">{{ resident.get_valid_id_type_display|default:'Not set' }}</span></p>
+      <p class="min-w-0"><span class="block text-xs text-slate-500">Privacy notice accepted</span><span class="font-medium text-slate-800 break-words">{% if resident.privacy_consent_at %}{{ resident.privacy_consent_at|date:"F d, Y" }} ({{ resident.privacy_notice_version }}){% else %}Not recorded{% endif %}</span></p>
+      <p class="sm:col-span-2 min-w-0"><span class="block text-xs text-slate-500">Address</span><span class="font-medium text-slate-800 break-words">{{ resident.street_number }} {{ resident.street_name }}{% if resident.street_number or resident.street_name %}, {% endif %}{{ resident.address|default:'Not set' }}</span></p>
+    </div>
+
+    {% if resident.has_valid_id_document %}
       <div class="mt-5">
-        <a href="{{ resident.valid_id_image.url }}" target="_blank" class="inline-flex items-center gap-2 text-sm font-semibold text-blue-700 hover:text-blue-800">
-          <i class="fa fa-image"></i> View Uploaded ID
+        <a href="{% url 'resident_id_document' resident.pk %}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-2 text-sm font-semibold text-blue-700 hover:text-blue-800">
+          <i class="fa {% if resident.valid_id_is_image %}fa-image{% else %}fa-file-pdf{% endif %}"></i> View Uploaded ID
         </a>
-        <a href="{{ resident.valid_id_image.url }}" target="_blank" class="block mt-2 w-fit">
-          <img src="{{ resident.valid_id_image.url }}" alt="Resident valid ID" class="max-h-52 rounded border border-slate-200 object-contain" />
-        </a>
+        {% if resident.valid_id_is_image %}
+          <a href="{% url 'resident_id_document' resident.pk %}" target="_blank" rel="noopener noreferrer" class="block mt-2 w-fit">
+            <img src="{% url 'resident_id_document' resident.pk %}" alt="Resident valid ID" class="max-h-52 rounded border border-slate-200 object-contain" />
+          </a>
+        {% endif %}
       </div>
     {% elif resident.valid_id_image %}
       <p class="text-xs text-amber-600 mt-4">Uploaded ID file is currently unavailable. Please contact admin to re-upload.</p>

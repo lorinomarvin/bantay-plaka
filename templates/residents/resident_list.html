@@ -36,12 +36,12 @@
       <div class="grid grid-cols-2 gap-3">
         <div class="rounded-xl border border-emerald-200 bg-emerald-50 p-4 flex flex-col items-center gap-2 text-center">
           <div class="w-10 h-10 rounded-lg bg-emerald-100 flex items-center justify-center"><i class="fa fa-file-excel text-emerald-600 text-lg"></i></div>
-          <div><p class="text-sm font-semibold text-slate-700">Excel</p><p class="text-[11px] text-slate-400">.xlsx with summary sheet</p></div>
+          <div><p class="text-sm font-semibold text-slate-700">Excel</p><p class="text-[11px] text-slate-400">.xlsx with summary and charts</p></div>
           <a href="{% url 'residents_export_excel' %}" class="btn btn-sm bg-emerald-600 hover:bg-emerald-700 border-0 text-white w-full mt-1"><i class="fa fa-download mr-1"></i> Download</a>
         </div>
         <div class="rounded-xl border border-red-200 bg-red-50 p-4 flex flex-col items-center gap-2 text-center">
           <div class="w-10 h-10 rounded-lg bg-red-100 flex items-center justify-center"><i class="fa fa-file-pdf text-red-600 text-lg"></i></div>
-          <div><p class="text-sm font-semibold text-slate-700">PDF</p><p class="text-[11px] text-slate-400">Landscape A4 report</p></div>
+          <div><p class="text-sm font-semibold text-slate-700">PDF</p><p class="text-[11px] text-slate-400">Landscape A4 report with charts</p></div>
           <a href="{% url 'residents_export_pdf' %}" class="btn btn-sm bg-red-600 hover:bg-red-700 border-0 text-white w-full mt-1"><i class="fa fa-download mr-1"></i> Download</a>
         </div>
       </div>
@@ -83,9 +83,9 @@
         </select>
       </div>
       <button type="submit" class="btn btn-sm bg-blue-600 hover:bg-blue-700 border-0 text-white">
-        <i class="fa fa-filter mr-1"></i> Filter
+        <i class="fa fa-magnifying-glass mr-1"></i> Search
       </button>
-      <a href="{% url 'resident_list' %}" class="btn btn-ghost btn-sm text-slate-500">Clear</a>
+      <a href="{% url 'resident_list' %}" class="btn btn-ghost btn-sm text-slate-500 whitespace-nowrap">Clear Search Filter</a>
     </form>
   </div>
 
@@ -109,18 +109,28 @@
           <td class="text-sm text-slate-500">
             {{ resident.street_number }} {{ resident.street_name }}{% if resident.street_number or resident.street_name %}, {% endif %}{{ resident.address }}
           </td>
-          <td class="text-sm text-slate-500">{{ resident.contact_number|default:'—' }}</td>
+          <td class="text-sm text-slate-500">
+            {{ resident.contact_number|default:'—' }}
+            {% if resident.telephone_number %}<span class="block text-xs text-slate-400">Tel: {{ resident.telephone_number }}</span>{% endif %}
+          </td>
           <td>
             <p class="text-xs text-slate-600 font-medium">{{ resident.get_valid_id_type_display|default:'Not set' }}</p>
-            {% if resident.has_valid_id_image %}
-              <a href="{{ resident.valid_id_image.url }}" target="_blank" class="inline-flex items-center gap-1 text-xs text-blue-700 hover:text-blue-800 mt-1">
+            {% if resident.has_valid_id_document and user.is_admin %}
+              <button type="button"
+                class="inline-flex items-center gap-1 text-xs text-blue-700 hover:text-blue-800 mt-1"
+                data-resident-id-modal
+                data-resident-id-url="{% url 'resident_id_document' resident.pk %}"
+                data-resident-id-title="{{ resident.get_valid_id_type_display|default:'Valid ID' }}"
+              >
                 <i class="fa fa-up-right-from-square text-[10px]"></i> View Attached ID
-              </a>
-              <a href="{{ resident.valid_id_image.url }}" target="_blank" class="block mt-2 w-fit">
-                <img src="{{ resident.valid_id_image.url }}" alt="Resident valid ID" class="h-12 w-20 rounded border border-slate-200 object-cover" />
-              </a>
+              </button>
+              {% if resident.valid_id_is_image %}
+                <button type="button" class="block mt-2 w-fit" data-resident-id-modal data-resident-id-url="{% url 'resident_id_document' resident.pk %}" data-resident-id-title="{{ resident.get_valid_id_type_display|default:'Valid ID' }}">
+                  <img src="{% url 'resident_id_document' resident.pk %}" alt="Resident valid ID" class="h-12 w-20 rounded border border-slate-200 object-cover" />
+                </button>
+              {% endif %}
             {% else %}
-              <p class="text-[11px] text-slate-400 mt-1">No uploaded ID or file unavailable.</p>
+              <p class="text-[11px] text-slate-400 mt-1">{% if user.is_admin %}No uploaded ID or file unavailable.{% else %}Private{% endif %}</p>
             {% endif %}
           </td>
           <td>
@@ -139,73 +149,107 @@
             {% endif %}
           </td>
           <td>
-            {% for v in resident.vehicles.all %}
-              <div class="flex items-center gap-2 mb-1">
-                <span class="font-mono text-xs font-semibold px-2 py-0.5 bg-slate-100 rounded text-slate-700">{{ v.plate_number }}</span>
-                <span class="text-xs text-slate-400">{{ v.color }} {{ v.make }} {{ v.model }}</span>
-                {% if user.is_admin %}
-                <form method="post" action="{% url 'vehicle_delete' v.pk %}" class="inline">
-                  {% csrf_token %}
-                  <button type="submit" class="text-amber-500 hover:text-amber-700 transition-colors" onclick="return confirm('Vehicle delete is disabled. Keep record?')">
-                    <i class="fa fa-xmark text-xs"></i>
-                  </button>
-                </form>
-                {% endif %}
+            <div class="flex flex-col items-start gap-1">
+              <span class="text-xs text-slate-500">
+                {{ resident.vehicles.all|length }} vehicle{% if resident.vehicles.all|length != 1 %}s{% endif %}
+              </span>
+              <button
+                type="button"
+                class="inline-flex items-center gap-1 text-xs text-blue-600 hover:text-blue-700"
+                data-open-resident-vehicles
+                data-resident-id="{{ resident.pk }}"
+                data-resident-name="{{ resident.full_name }}"
+              >
+                <i class="fa fa-car-side text-[10px]"></i> See Vehicles
+              </button>
+            </div>
+            <template id="resident-vehicles-{{ resident.pk }}">
+              <div class="space-y-3">
+                {% for v in resident.vehicles.all %}
+                <article class="rounded-xl border border-slate-200 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                  <div class="min-w-0">
+                    <p class="font-mono font-semibold text-slate-800">{{ v.plate_number }}</p>
+                    <p class="text-sm text-slate-600">{{ v.get_vehicle_type_display }}</p>
+                    <p class="text-xs text-slate-500 mt-1">
+                      Brand / Model: {{ v.make|default:'—' }}{% if v.model %} {{ v.model }}{% endif %}
+                      <span class="mx-1">·</span>
+                      Color: {{ v.color|default:'—' }}
+                    </p>
+                    {% if user.is_admin %}
+                      <div class="flex gap-3 text-xs mt-2">
+                        {% if v.or_document %}<a href="{% url 'vehicle_registration_document' v.pk 'or' %}" target="_blank" rel="noopener noreferrer" class="text-blue-700 underline">View OR</a>{% endif %}
+                        {% if v.cr_document %}<a href="{% url 'vehicle_registration_document' v.pk 'cr' %}" target="_blank" rel="noopener noreferrer" class="text-blue-700 underline">View CR</a>{% endif %}
+                      </div>
+                    {% endif %}
+                    {% if v.is_approved %}
+                      <span class="inline-flex mt-2 items-center px-2 py-0.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-700">Approved</span>
+                    {% elif v.approval_notes %}
+                      <span class="inline-flex mt-2 items-center px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-700">Not Approved</span>
+                    {% else %}
+                      <span class="inline-flex mt-2 items-center px-2 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-700">Pending Approval</span>
+                    {% endif %}
+                  </div>
+                  {% if user.is_admin %}
+                  <form method="post" action="{% url 'vehicle_delete' v.pk %}" data-delete-vehicle data-plate="{{ v.plate_number }}">
+                    {% csrf_token %}
+                    <button type="submit" class="btn btn-ghost btn-xs text-slate-500 hover:text-amber-700" title="Archive vehicle">
+                      <i class="fa fa-box-archive mr-1"></i> Archive
+                    </button>
+                  </form>
+                  {% endif %}
+                </article>
+                {% empty %}
+                <p class="text-sm text-slate-400 italic">No vehicles registered for this resident.</p>
+                {% endfor %}
               </div>
-            {% empty %}
-              <span class="text-xs text-slate-400 italic">No vehicles</span>
-            {% endfor %}
-            {% if user.is_admin %}
-            <button
-              type="button"
-              class="inline-flex items-center gap-1 text-xs text-blue-600 hover:text-blue-700 mt-1"
-              data-open-vehicle-modal
-              data-resident-id="{{ resident.pk }}"
-              data-resident-name="{{ resident.full_name }}"
-            >
-              <i class="fa fa-plus text-[10px]"></i> Add
-            </button>
-            {% endif %}
+            </template>
           </td>
           {% if user.is_admin %}
           <td>
             <div class="flex items-center gap-1 flex-wrap">
-              {% if resident.user %}
-              <form method="post" action="{% url 'resident_approve' resident.pk %}" class="inline">
-                {% csrf_token %}
-                {% if resident.is_approved %}
-                  <button type="button" class="btn btn-ghost btn-xs text-emerald-400 cursor-not-allowed opacity-50" title="Already approved" disabled>
-                    <i class="fa fa-user-check text-xs"></i>
-                  </button>
-                {% else %}
-                  <button type="submit" class="btn btn-ghost btn-xs text-slate-500 hover:text-emerald-600" title="Approve and activate resident account">
-                    <i class="fa fa-user-check text-xs"></i>
-                  </button>
-                {% endif %}
-              </form>
-              <form method="post" action="{% url 'resident_reject' resident.pk %}" class="inline" data-reject-resident>
-                {% csrf_token %}
-                <input type="hidden" name="reason" value="">
-                {% if not resident.is_approved and not resident.approved_by %}
-                  <button type="button" class="btn btn-ghost btn-xs text-amber-400 cursor-not-allowed opacity-50" title="Already pending" disabled>
-                    <i class="fa fa-hourglass-half text-xs"></i>
-                  </button>
-                {% else %}
-                  <button type="submit" class="btn btn-ghost btn-xs text-slate-500 hover:text-amber-600" title="Set as pending/inactive">
-                    <i class="fa fa-hourglass-half text-xs"></i>
-                  </button>
-                {% endif %}
-              </form>
-              {% endif %}
-              <a href="{% url 'resident_edit' resident.pk %}" class="btn btn-ghost btn-xs text-slate-500 hover:text-blue-600" title="Edit">
+              <button type="button"
+                class="btn btn-ghost btn-xs text-slate-500 hover:text-blue-600"
+                title="View resident information"
+                data-resident-info-modal
+                data-pk="{{ resident.pk }}"
+                data-name="{{ resident.full_name }}"
+                data-address="{{ resident.street_number }} {{ resident.street_name }}{% if resident.street_number or resident.street_name %}, {% endif %}{{ resident.address }}"
+                data-contact="{{ resident.contact_number|default:'—' }}"
+                data-telephone="{{ resident.telephone_number|default:'—' }}"
+                data-id-type="{{ resident.get_valid_id_type_display|default:'Not set' }}"
+                data-status="{% if resident.is_approved %}Approved{% elif resident.approved_by %}Not Approved{% else %}Pending{% endif %}"
+                data-approved="{% if resident.is_approved %}true{% else %}false{% endif %}"
+                {% if resident.has_valid_id_document %}data-id-url="{% url 'resident_id_document' resident.pk %}"{% endif %}
+                data-approve-url="{% url 'resident_approve' resident.pk %}"
+                data-reject-url="{% url 'resident_reject' resident.pk %}"
+                data-archive-url="{% url 'resident_delete' resident.pk %}"
+                data-username="{{ resident.user.username|default:'' }}"
+              >
+                <i class="fa fa-eye text-xs"></i>
+              </button>
+              <button type="button"
+                class="btn btn-ghost btn-xs text-slate-500 hover:text-blue-600"
+                title="Edit resident"
+                data-resident-edit-modal
+                data-pk="{{ resident.pk }}"
+                data-name="{{ resident.full_name }}"
+                data-first-name="{{ resident.first_name }}"
+                data-middle-name="{{ resident.middle_name|default:'' }}"
+                data-last-name="{{ resident.last_name }}"
+                data-suffix="{{ resident.suffix|default:'' }}"
+                data-sex="{{ resident.sex|default:'' }}"
+                data-birth-date="{{ resident.birth_date|date:'Y-m-d' }}"
+                data-age="{{ resident.age|default:'' }}"
+                data-contact="{{ resident.contact_number|default:'' }}"
+                data-telephone="{{ resident.telephone_number|default:'' }}"
+                data-street-number="{{ resident.street_number|default:'' }}"
+                data-street-name="{{ resident.street_name|default:'' }}"
+                data-address="{{ resident.address|default:'' }}"
+                data-id-type="{{ resident.valid_id_type|default:'' }}"
+                {% if resident.has_valid_id_document %}data-id-url="{% url 'resident_id_document' resident.pk %}"{% endif %}
+              >
                 <i class="fa fa-pen text-xs"></i>
-              </a>
-              <form method="post" action="{% url 'resident_delete' resident.pk %}" class="inline" data-delete-resident data-name="{{ resident.full_name }}">
-                {% csrf_token %}
-                <button type="submit" class="btn btn-ghost btn-xs text-slate-500 hover:text-amber-600" title="Archive">
-                  <i class="fa fa-box-archive text-xs"></i>
-                </button>
-              </form>
+              </button>
             </div>
           </td>
           {% endif %}
@@ -242,14 +286,14 @@
 {% if user.is_admin %}
 <div id="resident-modal" class="fixed inset-0 z-50 hidden items-center justify-center px-4">
   <div class="absolute inset-0 bg-slate-900/50" onclick="closeResidentModal()"></div>
-  <div class="relative bg-white w-full max-w-3xl rounded-2xl shadow-2xl max-h-[90vh] overflow-y-auto">
-    <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
-      <h3 class="text-lg font-bold text-slate-800">Register Resident</h3>
-      <button type="button" class="text-slate-400 hover:text-slate-600" onclick="closeResidentModal()">
+  <div class="relative bg-white w-full max-w-3xl rounded-2xl shadow-2xl form-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="resident-modal-title">
+    <div class="form-modal-header px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+      <h3 id="resident-modal-title" class="text-lg font-bold text-slate-800">Register Resident</h3>
+      <button type="button" class="text-slate-400 hover:text-slate-600" aria-label="Close resident form" onclick="closeResidentModal()">
         <i class="fa fa-xmark text-xl"></i>
       </button>
     </div>
-    <form method="post" enctype="multipart/form-data" class="px-6 py-5">
+    <form method="post" enctype="multipart/form-data" class="form-modal-content px-6 py-5">
       {% csrf_token %}
       <input type="hidden" name="action" value="create_resident">
       <div class="grid md:grid-cols-2 gap-3">
@@ -263,7 +307,7 @@
         </div>
       {% endfor %}
       </div>
-      <div class="pt-2 flex justify-end gap-2">
+      <div class="form-modal-actions flex justify-end gap-2">
         <button type="button" class="btn btn-ghost" onclick="closeResidentModal()">Cancel</button>
         <button type="submit" class="btn bg-blue-600 hover:bg-blue-700 border-0 text-white">Save Resident</button>
       </div>
@@ -273,17 +317,17 @@
 
 <div id="vehicle-modal" class="fixed inset-0 z-50 hidden items-center justify-center px-4">
   <div class="absolute inset-0 bg-slate-900/50" onclick="closeVehicleModal()"></div>
-  <div class="relative bg-white w-full max-w-xl rounded-2xl shadow-2xl max-h-[90vh] overflow-y-auto">
-    <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+  <div class="relative bg-white w-full max-w-xl rounded-2xl shadow-2xl form-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="vehicle-modal-title">
+    <div class="form-modal-header px-6 py-4 border-b border-slate-100 flex items-center justify-between">
       <div>
-        <h3 class="text-lg font-bold text-slate-800">Add Vehicle</h3>
+        <h3 id="vehicle-modal-title" class="text-lg font-bold text-slate-800">Add Vehicle</h3>
         <p id="vehicle-modal-resident" class="text-xs text-slate-500"></p>
       </div>
-      <button type="button" class="text-slate-400 hover:text-slate-600" onclick="closeVehicleModal()">
+      <button type="button" class="text-slate-400 hover:text-slate-600" aria-label="Close vehicle form" onclick="closeVehicleModal()">
         <i class="fa fa-xmark text-xl"></i>
       </button>
     </div>
-    <form method="post" class="px-6 py-5 space-y-3">
+    <form method="post" enctype="multipart/form-data" class="form-modal-content px-6 py-5 space-y-3">
       {% csrf_token %}
       <input type="hidden" name="action" value="create_vehicle">
       <input type="hidden" name="resident_pk" id="vehicle-resident-pk" value="">
@@ -296,7 +340,7 @@
           {% if field.errors %}<p class="text-red-500 text-xs mt-1">{{ field.errors.0 }}</p>{% endif %}
         </div>
       {% endfor %}
-      <div class="pt-2 flex justify-end gap-2">
+      <div class="form-modal-actions flex justify-end gap-2">
         <button type="button" class="btn btn-ghost" onclick="closeVehicleModal()">Cancel</button>
         <button type="submit" class="btn bg-blue-600 hover:bg-blue-700 border-0 text-white">Save Vehicle</button>
       </div>
@@ -304,6 +348,163 @@
   </div>
 </div>
 {% endif %}
+
+<div id="resident-info-modal" class="fixed inset-0 z-[55] hidden items-center justify-center px-4 py-6">
+  <div class="absolute inset-0 bg-slate-900/60" data-close-resident-info></div>
+  <div class="relative bg-white w-full max-w-4xl rounded-2xl shadow-2xl max-h-[92vh] flex flex-col" role="dialog" aria-modal="true" aria-labelledby="resident-info-title">
+    <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between shrink-0">
+      <div>
+        <h3 id="resident-info-title" class="text-lg font-bold text-slate-800">Resident Information</h3>
+        <p id="resident-info-username" class="text-xs text-slate-400"></p>
+      </div>
+      <button type="button" class="text-slate-400 hover:text-slate-600" data-close-resident-info aria-label="Close resident information">
+        <i class="fa fa-xmark text-xl"></i>
+      </button>
+    </div>
+    <div class="px-6 py-5 overflow-y-auto">
+      <div class="grid lg:grid-cols-2 gap-5">
+        <div class="space-y-3">
+          <div class="rounded-xl border border-slate-200 divide-y divide-slate-100 text-sm">
+            <div class="grid grid-cols-[120px_1fr] px-4 py-3 gap-3">
+              <span class="text-slate-400">Name</span><span id="resident-info-name" class="font-semibold text-slate-700"></span>
+            </div>
+            <div class="grid grid-cols-[120px_1fr] px-4 py-3 gap-3">
+              <span class="text-slate-400">Address</span><span id="resident-info-address" class="text-slate-700"></span>
+            </div>
+            <div class="grid grid-cols-[120px_1fr] px-4 py-3 gap-3">
+              <span class="text-slate-400">Contact No.</span><span id="resident-info-contact" class="text-slate-700"></span>
+            </div>
+            <div class="grid grid-cols-[120px_1fr] px-4 py-3 gap-3">
+              <span class="text-slate-400">Telephone</span><span id="resident-info-telephone" class="text-slate-700"></span>
+            </div>
+            <div class="grid grid-cols-[120px_1fr] px-4 py-3 gap-3">
+              <span class="text-slate-400">Valid ID</span><span id="resident-info-id-type" class="text-slate-700"></span>
+            </div>
+            <div class="grid grid-cols-[120px_1fr] px-4 py-3 gap-3">
+              <span class="text-slate-400">Status</span><span id="resident-info-status" class="font-medium"></span>
+            </div>
+          </div>
+        </div>
+        <div class="rounded-xl border border-slate-200 bg-slate-50 p-3 min-h-[300px] flex flex-col">
+          <p class="text-xs font-semibold text-slate-500 mb-2">Attached Valid ID</p>
+          <div id="resident-info-id-loading" class="hidden h-64 items-center justify-center text-sm text-slate-400">
+            <i class="fa fa-spinner fa-spin mr-2"></i> Loading ID...
+          </div>
+          <img id="resident-info-id-image" alt="Resident valid ID" class="hidden max-h-[420px] max-w-full mx-auto rounded-lg border border-slate-200 object-contain">
+          <iframe id="resident-info-id-pdf" title="Resident valid ID PDF" class="hidden w-full h-[420px] rounded-lg border border-slate-200 bg-white"></iframe>
+          <p id="resident-info-id-empty" class="h-64 flex items-center justify-center text-sm text-slate-400">No uploaded valid ID.</p>
+        </div>
+      </div>
+    </div>
+    {% if user.is_admin %}
+    <div class="px-6 py-4 border-t border-slate-100 flex items-center justify-between gap-3 shrink-0">
+      <button type="button" class="btn btn-sm btn-ghost" data-close-resident-info>Close</button>
+      <div class="flex flex-wrap justify-end gap-2">
+        <form id="resident-info-archive-form" method="post" action="" data-delete-resident data-name="">
+          {% csrf_token %}
+          <button type="submit" class="btn btn-sm bg-amber-100 hover:bg-amber-200 border-0 text-amber-700">
+            <i class="fa fa-box-archive mr-1"></i> Archive
+          </button>
+        </form>
+        <form id="resident-info-reject-form" method="post" action="">
+          {% csrf_token %}
+          <input type="hidden" name="reason" value="Registration requirements were not satisfied.">
+          <button type="submit" class="btn btn-sm bg-amber-100 hover:bg-amber-200 border-0 text-amber-700">
+            <i class="fa fa-hourglass-half mr-1"></i> Set Pending
+          </button>
+        </form>
+        <form id="resident-info-approve-form" method="post" action="">
+          {% csrf_token %}
+          <button type="submit" class="btn btn-sm bg-emerald-600 hover:bg-emerald-700 border-0 text-white">
+            <i class="fa fa-user-check mr-1"></i> Approve &amp; Activate
+          </button>
+        </form>
+      </div>
+    </div>
+    {% endif %}
+  </div>
+</div>
+
+<div id="resident-edit-modal" class="fixed inset-0 z-[58] {% if edit_resident_form.errors %}flex{% else %}hidden{% endif %} items-center justify-center px-4 py-6">
+  <div class="absolute inset-0 bg-slate-900/60" data-close-resident-edit></div>
+  <div class="relative bg-white w-full max-w-3xl rounded-2xl shadow-2xl max-h-[92vh] flex flex-col" role="dialog" aria-modal="true" aria-labelledby="resident-edit-title">
+    <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between shrink-0">
+      <h3 id="resident-edit-title" class="text-lg font-bold text-slate-800">Edit Resident</h3>
+      <button type="button" class="text-slate-400 hover:text-slate-600" data-close-resident-edit aria-label="Close resident editor">
+        <i class="fa fa-xmark text-xl"></i>
+      </button>
+    </div>
+    <form id="resident-edit-form" method="post" action="{{ request.get_full_path }}" enctype="multipart/form-data" class="overflow-y-auto px-6 py-5">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="edit_resident">
+      <input type="hidden" name="resident_pk" id="resident-edit-pk" value="{{ edit_resident_form.instance.pk|default:'' }}">
+      <div class="grid md:grid-cols-2 gap-3">
+        {% for field in edit_resident_form %}
+          <div class="{% if field.name == 'address' or field.name == 'valid_id_type' or field.name == 'valid_id_image' %}md:col-span-2{% endif %}">
+            <label for="{{ field.id_for_label }}" class="block text-sm font-medium text-slate-700 mb-1">
+              {{ field.label }}{% if field.field.required %} <span class="text-red-400">*</span>{% endif %}
+            </label>
+            {{ field }}
+            {% if field.errors %}<p class="text-red-500 text-xs mt-1">{{ field.errors.0 }}</p>{% endif %}
+          </div>
+        {% endfor %}
+      </div>
+      <a id="resident-edit-current-id" href="#" target="_blank" rel="noopener noreferrer" class="hidden mt-3 inline-flex items-center gap-2 text-sm text-blue-700">
+        <i class="fa fa-up-right-from-square"></i> View current ID document
+      </a>
+      <div class="mt-5 pt-4 border-t border-slate-100 flex justify-end gap-2">
+        <button type="button" class="btn btn-ghost" data-close-resident-edit>Cancel</button>
+        <button type="submit" class="btn bg-blue-600 hover:bg-blue-700 border-0 text-white">
+          <i class="fa fa-floppy-disk mr-1"></i> Save Changes
+        </button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div id="resident-id-document-modal" class="fixed inset-0 z-[56] hidden items-center justify-center px-4 py-6">
+  <div class="absolute inset-0 bg-slate-900/60" data-close-resident-id></div>
+  <div class="relative bg-white w-full max-w-4xl rounded-2xl shadow-2xl max-h-[92vh] flex flex-col" role="dialog" aria-modal="true" aria-labelledby="resident-id-document-title">
+    <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between shrink-0">
+      <h3 id="resident-id-document-title" class="font-semibold text-slate-800">Valid ID</h3>
+      <button type="button" class="text-slate-400 hover:text-slate-600" data-close-resident-id aria-label="Close valid ID preview">
+        <i class="fa fa-xmark text-lg"></i>
+      </button>
+    </div>
+    <div class="p-4 bg-slate-50 overflow-auto flex-1 min-h-[420px]">
+      <div id="resident-id-document-loading" class="hidden h-96 items-center justify-center text-sm text-slate-400">
+        <i class="fa fa-spinner fa-spin mr-2"></i> Loading valid ID...
+      </div>
+      <img id="resident-id-image" alt="Resident valid ID" class="hidden max-w-full max-h-[72vh] mx-auto rounded-lg border border-slate-200 object-contain">
+      <iframe id="resident-id-pdf" title="Resident valid ID PDF" class="hidden w-full h-[72vh] rounded-lg border border-slate-200 bg-white"></iframe>
+      <p id="resident-id-error" class="hidden h-96 items-center justify-center text-sm text-red-500">Unable to preview this valid ID.</p>
+    </div>
+  </div>
+</div>
+
+<div id="resident-vehicles-modal" class="fixed inset-0 z-50 hidden items-center justify-center px-4 py-6">
+  <div class="absolute inset-0 bg-slate-900/50" onclick="closeResidentVehiclesModal()"></div>
+  <div class="relative bg-white w-full max-w-2xl rounded-2xl shadow-2xl max-h-[90vh] flex flex-col">
+    <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between shrink-0">
+      <div>
+        <h3 class="text-lg font-bold text-slate-800">Resident Vehicles</h3>
+        <p id="resident-vehicles-name" class="text-xs text-slate-500"></p>
+      </div>
+      <button type="button" class="text-slate-400 hover:text-slate-600" onclick="closeResidentVehiclesModal()" aria-label="Close">
+        <i class="fa fa-xmark text-xl"></i>
+      </button>
+    </div>
+    <div id="resident-vehicles-content" class="px-6 py-5 overflow-y-auto"></div>
+    {% if user.is_admin %}
+    <div class="px-6 py-4 border-t border-slate-100 flex justify-between gap-2 shrink-0">
+      <button type="button" id="add-vehicle-from-list" class="btn btn-sm bg-blue-600 hover:bg-blue-700 border-0 text-white">
+        <i class="fa fa-plus mr-1"></i> Add Vehicle
+      </button>
+      <button type="button" class="btn btn-sm btn-ghost" onclick="closeResidentVehiclesModal()">Close</button>
+    </div>
+    {% endif %}
+  </div>
+</div>
 {% endblock %}
 
 {% block extra_scripts %}
@@ -318,6 +519,22 @@
     <div class="flex justify-end gap-2">
       <button type="button" id="del-cancel" class="btn btn-sm btn-ghost">Cancel</button>
       <button type="button" id="del-confirm" class="btn btn-sm bg-amber-100 hover:bg-amber-200 border-0 text-amber-700">
+        <i class="fa fa-box-archive mr-1"></i> Archive
+      </button>
+    </div>
+  </div>
+</div>
+
+<div id="delete-vehicle-modal" class="hidden fixed inset-0 z-[60] flex items-center justify-center bg-black/50">
+  <div class="bg-white rounded-xl border border-slate-200 w-full max-w-sm mx-4 p-6" role="dialog" aria-modal="true" aria-labelledby="del-vehicle-modal-title">
+    <div class="flex items-center justify-center w-10 h-10 rounded-full bg-red-50 mb-4">
+      <i class="fa fa-trash text-red-600"></i>
+    </div>
+    <p class="text-base font-semibold text-slate-800 mb-1" id="del-vehicle-modal-title">Archive vehicle?</p>
+    <p class="text-sm text-slate-500 mb-5">This will deactivate <strong id="del-vehicle-plate"></strong> while retaining records.</p>
+    <div class="flex justify-end gap-2">
+      <button type="button" id="del-vehicle-cancel" class="btn btn-sm btn-ghost">Cancel</button>
+      <button type="button" id="del-vehicle-confirm" class="btn btn-sm bg-amber-100 hover:bg-amber-200 border-0 text-amber-700">
         <i class="fa fa-box-archive mr-1"></i> Archive
       </button>
     </div>
@@ -345,8 +562,14 @@
 (function () {
   const residentModal = document.getElementById('resident-modal');
   const vehicleModal  = document.getElementById('vehicle-modal');
+  const residentVehiclesModal = document.getElementById('resident-vehicles-modal');
+  const residentVehiclesContent = document.getElementById('resident-vehicles-content');
+  const residentInfoModal = document.getElementById('resident-info-modal');
+  const residentIdModal = document.getElementById('resident-id-document-modal');
+  const residentEditModal = document.getElementById('resident-edit-modal');
   const delModal      = document.getElementById('delete-resident-modal');
   const rejectModal   = document.getElementById('reject-resident-modal');
+  let activeVehiclesResident = null;
 
   window.closeResidentModal = () => residentModal?.classList.add('hidden') || residentModal?.classList.remove('flex');
   window.closeVehicleModal  = () => vehicleModal?.classList.add('hidden')  || vehicleModal?.classList.remove('flex');
@@ -359,14 +582,239 @@
     });
   }
 
-  document.querySelectorAll('[data-open-vehicle-modal]').forEach((btn) => {
+  window.closeResidentVehiclesModal = function () {
+    residentVehiclesModal?.classList.add('hidden');
+    residentVehiclesModal?.classList.remove('flex');
+  };
+
+  let residentInfoIdObjectUrl = '';
+  let residentIdObjectUrl = '';
+
+  window.closeResidentInfoModal = function () {
+    residentInfoModal?.classList.add('hidden');
+    residentInfoModal?.classList.remove('flex');
+    const image = document.getElementById('resident-info-id-image');
+    const pdf = document.getElementById('resident-info-id-pdf');
+    image?.classList.add('hidden');
+    pdf?.classList.add('hidden');
+    pdf?.removeAttribute('src');
+    image?.removeAttribute('src');
+    if (residentInfoIdObjectUrl) {
+      URL.revokeObjectURL(residentInfoIdObjectUrl);
+      residentInfoIdObjectUrl = '';
+    }
+  };
+
+  function closeResidentEditModal() {
+    residentEditModal?.classList.add('hidden');
+    residentEditModal?.classList.remove('flex');
+  }
+
+  function closeResidentIdModal() {
+    residentIdModal?.classList.add('hidden');
+    residentIdModal?.classList.remove('flex');
+    const image = document.getElementById('resident-id-image');
+    const pdf = document.getElementById('resident-id-pdf');
+    image?.classList.add('hidden');
+    pdf?.classList.add('hidden');
+    pdf?.removeAttribute('src');
+    image?.removeAttribute('src');
+    if (residentIdObjectUrl) {
+      URL.revokeObjectURL(residentIdObjectUrl);
+      residentIdObjectUrl = '';
+    }
+  }
+
+  async function previewResidentId(url, title) {
+    const modal = residentIdModal;
+    if (!modal) return;
+    document.getElementById('resident-id-document-title').textContent = title || 'Valid ID';
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+    const loading = residentIdModal.querySelector('#resident-id-document-loading');
+    const error = document.getElementById('resident-id-error');
+    const image = document.getElementById('resident-id-image');
+    const pdf = document.getElementById('resident-id-pdf');
+    loading.classList.remove('hidden');
+    loading.classList.add('flex');
+    error.classList.add('hidden');
+    error.classList.remove('flex');
+    image.classList.add('hidden');
+    pdf.classList.add('hidden');
+    try {
+      const response = await fetch(url);
+      if (!response.ok) throw new Error('Preview unavailable');
+      const blob = await response.blob();
+      residentIdObjectUrl = URL.createObjectURL(blob);
+      loading.classList.add('hidden');
+      loading.classList.remove('flex');
+      if (blob.type === 'application/pdf') {
+        pdf.src = residentIdObjectUrl;
+        pdf.classList.remove('hidden');
+      } else if (blob.type.startsWith('image/')) {
+        image.src = residentIdObjectUrl;
+        image.classList.remove('hidden');
+      } else {
+        throw new Error('Unsupported document type');
+      }
+    } catch (error) {
+      loading.classList.add('hidden');
+      loading.classList.remove('flex');
+      document.getElementById('resident-id-error').classList.remove('hidden');
+      document.getElementById('resident-id-error').classList.add('flex');
+    }
+  }
+
+  document.querySelectorAll('[data-resident-id-modal]').forEach((button) => {
+    button.addEventListener('click', () => previewResidentId(button.dataset.residentIdUrl, button.dataset.residentIdTitle));
+  });
+  document.querySelectorAll('[data-close-resident-id]').forEach((button) => {
+    button.addEventListener('click', closeResidentIdModal);
+  });
+
+  document.querySelectorAll('[data-resident-info-modal]').forEach((button) => {
+    button.addEventListener('click', async () => {
+      residentInfoModal.classList.remove('hidden');
+      residentInfoModal.classList.add('flex');
+      document.getElementById('resident-info-title').textContent = button.dataset.name || 'Resident Information';
+      document.getElementById('resident-info-name').textContent = button.dataset.name || '—';
+      document.getElementById('resident-info-address').textContent = button.dataset.address || '—';
+      document.getElementById('resident-info-contact').textContent = button.dataset.contact || '—';
+      document.getElementById('resident-info-telephone').textContent = button.dataset.telephone || '—';
+      document.getElementById('resident-info-id-type').textContent = button.dataset.idType || 'Not set';
+      document.getElementById('resident-info-username').textContent = button.dataset.username ? '@' + button.dataset.username : '';
+      const status = document.getElementById('resident-info-status');
+      status.textContent = button.dataset.status || 'Pending';
+      status.className = button.dataset.approved === 'true'
+        ? 'font-medium text-emerald-700'
+        : (button.dataset.status === 'Not Approved' ? 'font-medium text-red-700' : 'font-medium text-amber-700');
+      document.getElementById('resident-info-approve-form').action = button.dataset.approveUrl || '';
+      document.getElementById('resident-info-reject-form').action = button.dataset.rejectUrl || '';
+      const archiveForm = document.getElementById('resident-info-archive-form');
+      archiveForm.action = button.dataset.archiveUrl || '';
+      archiveForm.dataset.name = button.dataset.name || 'this resident';
+
+      const approveForm = document.getElementById('resident-info-approve-form');
+      const rejectForm = document.getElementById('resident-info-reject-form');
+      if (button.dataset.approved === 'true') {
+        approveForm.classList.add('hidden');
+        rejectForm.classList.remove('hidden');
+      } else if (button.dataset.status === 'Pending') {
+        approveForm.classList.remove('hidden');
+        rejectForm.classList.add('hidden');
+      } else {
+        approveForm.classList.remove('hidden');
+        rejectForm.classList.remove('hidden');
+      }
+
+      const image = document.getElementById('resident-info-id-image');
+      const pdf = document.getElementById('resident-info-id-pdf');
+      const empty = document.getElementById('resident-info-id-empty');
+      const loading = residentInfoModal.querySelector('#resident-info-id-loading');
+      image.classList.add('hidden');
+      pdf.classList.add('hidden');
+      empty.classList.add('hidden');
+      pdf.removeAttribute('src');
+      image.removeAttribute('src');
+      if (!button.dataset.idUrl) {
+        empty.classList.remove('hidden');
+        return;
+      }
+      loading.classList.remove('hidden');
+      loading.classList.add('flex');
+      try {
+        const response = await fetch(button.dataset.idUrl);
+        if (!response.ok) throw new Error('Preview unavailable');
+        const blob = await response.blob();
+        residentInfoIdObjectUrl = URL.createObjectURL(blob);
+        loading.classList.add('hidden');
+        loading.classList.remove('flex');
+        if (blob.type === 'application/pdf') {
+          pdf.src = residentInfoIdObjectUrl;
+          pdf.classList.remove('hidden');
+        } else if (blob.type.startsWith('image/')) {
+          image.src = residentInfoIdObjectUrl;
+          image.classList.remove('hidden');
+        } else {
+          empty.textContent = 'Unable to preview this valid ID.';
+          empty.classList.remove('hidden');
+        }
+      } catch (error) {
+        loading.classList.add('hidden');
+        loading.classList.remove('flex');
+        empty.textContent = 'Unable to preview this valid ID.';
+        empty.classList.remove('hidden');
+      }
+    });
+  });
+  document.querySelectorAll('[data-close-resident-info]').forEach((button) => {
+    button.addEventListener('click', window.closeResidentInfoModal);
+  });
+
+  document.querySelectorAll('[data-resident-edit-modal]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const form = document.getElementById('resident-edit-form');
+      document.getElementById('resident-edit-title').textContent = 'Edit ' + (button.dataset.name || 'Resident');
+      document.getElementById('resident-edit-pk').value = button.dataset.pk || '';
+      const fields = {
+        first_name: 'firstName',
+        middle_name: 'middleName',
+        last_name: 'lastName',
+        suffix: 'suffix',
+        sex: 'sex',
+        birth_date: 'birthDate',
+        age: 'age',
+        contact_number: 'contact',
+        telephone_number: 'telephone',
+        street_number: 'streetNumber',
+        street_name: 'streetName',
+        address: 'address',
+        valid_id_type: 'idType',
+      };
+      Object.entries(fields).forEach(([name, datasetName]) => {
+        const field = form.elements.namedItem('edit-' + name);
+        if (field) field.value = button.dataset[datasetName] || '';
+      });
+      const idFileInput = form.elements.namedItem('edit-valid_id_image');
+      if (idFileInput) idFileInput.value = '';
+      const currentIdLink = document.getElementById('resident-edit-current-id');
+      const hasCurrentId = Boolean(button.dataset.idUrl);
+      currentIdLink.href = button.dataset.idUrl || '#';
+      currentIdLink.classList.toggle('hidden', !hasCurrentId);
+      residentEditModal.classList.remove('hidden');
+      residentEditModal.classList.add('flex');
+    });
+  });
+  document.querySelectorAll('[data-close-resident-edit]').forEach((button) => {
+    button.addEventListener('click', closeResidentEditModal);
+  });
+
+  document.querySelectorAll('[data-open-resident-vehicles]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      document.getElementById('vehicle-resident-pk').value = btn.dataset.residentId || '';
-      document.getElementById('vehicle-modal-resident').textContent = 'Resident: ' + (btn.dataset.residentName || '');
+      activeVehiclesResident = {
+        id: btn.dataset.residentId || '',
+        name: btn.dataset.residentName || '',
+      };
+      const vehicleTemplate = document.getElementById('resident-vehicles-' + activeVehiclesResident.id);
+      if (!vehicleTemplate || !residentVehiclesContent || !residentVehiclesModal) return;
+      document.getElementById('resident-vehicles-name').textContent = activeVehiclesResident.name;
+      residentVehiclesContent.innerHTML = vehicleTemplate.innerHTML;
+      residentVehiclesModal.classList.remove('hidden');
+      residentVehiclesModal.classList.add('flex');
+    });
+  });
+
+  const addVehicleFromList = document.getElementById('add-vehicle-from-list');
+  if (addVehicleFromList) {
+    addVehicleFromList.addEventListener('click', () => {
+      if (!activeVehiclesResident || !vehicleModal) return;
+      document.getElementById('vehicle-resident-pk').value = activeVehiclesResident.id;
+      document.getElementById('vehicle-modal-resident').textContent = 'Resident: ' + activeVehiclesResident.name;
+      window.closeResidentVehiclesModal();
       vehicleModal.classList.remove('hidden');
       vehicleModal.classList.add('flex');
     });
-  });
+  }
 
   let activeDelForm = null;
   document.querySelectorAll('[data-delete-resident]').forEach((form) => {
@@ -381,15 +829,32 @@
   document.getElementById('del-confirm').addEventListener('click', () => { activeDelForm?.submit(); delModal.classList.add('hidden'); });
   delModal.addEventListener('click', (e) => { if (e.target === delModal) { delModal.classList.add('hidden'); activeDelForm = null; } });
 
-  let activeRejectForm = null;
-  document.querySelectorAll('[data-reject-resident]').forEach((form) => {
-    form.querySelector('button[type="submit"]').addEventListener('click', (e) => {
+  const delVehicleModal = document.getElementById('delete-vehicle-modal');
+  let activeDelVehicleForm = null;
+  if (residentVehiclesContent) {
+    residentVehiclesContent.addEventListener('click', (e) => {
+      const button = e.target.closest('[data-delete-vehicle] button');
+      if (!button) return;
       e.preventDefault();
-      activeRejectForm = form;
+      activeDelVehicleForm = button.closest('form');
+      document.getElementById('del-vehicle-plate').textContent = activeDelVehicleForm.dataset.plate || 'this vehicle';
+      delVehicleModal.classList.remove('hidden');
+    });
+  }
+  document.getElementById('del-vehicle-cancel').addEventListener('click', () => { delVehicleModal.classList.add('hidden'); activeDelVehicleForm = null; });
+  document.getElementById('del-vehicle-confirm').addEventListener('click', () => { activeDelVehicleForm?.submit(); delVehicleModal.classList.add('hidden'); });
+  delVehicleModal.addEventListener('click', (e) => { if (e.target === delVehicleModal) { delVehicleModal.classList.add('hidden'); activeDelVehicleForm = null; } });
+
+  let activeRejectForm = null;
+  const residentInfoRejectForm = document.getElementById('resident-info-reject-form');
+  if (residentInfoRejectForm) {
+    residentInfoRejectForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      activeRejectForm = residentInfoRejectForm;
       document.getElementById('reject-reason').value = 'Registration requirements were not satisfied.';
       rejectModal.classList.remove('hidden');
     });
-  });
+  }
   document.getElementById('reject-cancel').addEventListener('click', () => { rejectModal.classList.add('hidden'); activeRejectForm = null; });
   document.getElementById('reject-confirm').addEventListener('click', () => {
     if (!activeRejectForm) return;
@@ -404,9 +869,14 @@
     if (e.key !== 'Escape') return;
     window.closeResidentModal();
     window.closeVehicleModal();
+    window.closeResidentInfoModal();
+    closeResidentEditModal();
+    closeResidentIdModal();
+    window.closeResidentVehiclesModal();
     delModal.classList.add('hidden');
+    delVehicleModal.classList.add('hidden');
     rejectModal.classList.add('hidden');
-    activeDelForm = activeRejectForm = null;
+    activeDelForm = activeDelVehicleForm = activeRejectForm = null;
   });
 })();
 </script>

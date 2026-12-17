@@ -2,7 +2,7 @@
 <aside class="flex flex-col bg-slate-900 min-h-screen w-64 py-5 overflow-hidden">
   <!-- Brand -->
   <div class="px-5 mb-6">
-    <img src="{% static 'img/bantayplaka.png' %}" alt="BantayPlaka" class="h-10 w-auto object-contain" />
+    <img src="{% static 'img/bantayplaka_register.png' %}" alt="BantayPlaka" class="h-10 w-auto max-w-full object-contain object-left" />
     <p class="text-slate-500 text-[10px] uppercase tracking-widest mt-2">Paragon Village</p>
   </div>
 
@@ -39,27 +39,45 @@
       <i class="fa fa-users w-5 text-center"></i> Visitors
     </a>
     <a href="{% url 'blacklist_list' %}" class="sidebar-link {% if request.resolver_match.url_name == 'blacklist_list' %}active{% endif %}">
-      <i class="fa fa-ban w-5 text-center"></i> Blacklist
+      <i class="fa fa-ban w-5 text-center"></i> Blocklist
     </a>
     <a href="{% url 'snapshot_gallery' %}" class="sidebar-link {% if request.resolver_match.url_name == 'snapshot_gallery' %}active{% endif %}">
-      <i class="fa fa-image w-5 text-center"></i> Photos
+      <i class="fa fa-image w-5 text-center"></i> Snapshots
+    </a>
+    <a href="{% url 'video_gallery' %}" class="sidebar-link {% if request.resolver_match.url_name == 'video_gallery' %}active{% endif %}">
+      <i class="fa fa-video w-5 text-center"></i> Recorded Videos
+    </a>
+    <a href="{% url 'alert_gallery' %}" class="sidebar-link {% if request.resolver_match.url_name == 'alert_gallery' %}active{% endif %}">
+      <i class="fa fa-triangle-exclamation w-5 text-center"></i> Alerts
     </a>
     {% endif %}
 
     {% if user.is_admin %}
     <p class="text-[10px] font-semibold uppercase tracking-widest text-slate-600 px-3 mb-2 mt-5">Security</p>
     <a href="{% url 'blacklist_list' %}" class="sidebar-link {% if request.resolver_match.url_name == 'blacklist_list' %}active{% endif %}">
-      <i class="fa fa-ban w-5 text-center"></i> Blacklist
+      <i class="fa fa-ban w-5 text-center"></i> Blocklist
     </a>
     <a href="{% url 'snapshot_gallery' %}" class="sidebar-link {% if request.resolver_match.url_name == 'snapshot_gallery' %}active{% endif %}">
-      <i class="fa fa-image w-5 text-center"></i> Photos
+      <i class="fa fa-image w-5 text-center"></i> Snapshots
+    </a>
+    <a href="{% url 'video_gallery' %}" class="sidebar-link {% if request.resolver_match.url_name == 'video_gallery' %}active{% endif %}">
+      <i class="fa fa-video w-5 text-center"></i> Recorded Videos
+    </a>
+    <a href="{% url 'alert_gallery' %}" class="sidebar-link {% if request.resolver_match.url_name == 'alert_gallery' %}active{% endif %}">
+      <i class="fa fa-triangle-exclamation w-5 text-center"></i> Alerts
+    </a>
+    <a href="{% url 'archive:list' %}" class="sidebar-link {% if request.resolver_match.namespace == 'archive' %}active{% endif %}">
+      <i class="fa fa-box-archive w-5 text-center"></i> Archive
     </a>
     <p class="text-[10px] font-semibold uppercase tracking-widest text-slate-600 px-3 mb-2 mt-5">User Management</p>
     <a href="{% url 'resident_list' %}" class="sidebar-link {% if 'resident' in request.resolver_match.url_name %}active{% endif %}">
       <i class="fa fa-house-user w-5 text-center"></i> Residents
     </a>
-    <a href="{% url 'user_management' %}" class="sidebar-link {% if 'user' in request.resolver_match.url_name %}active{% endif %}">
+    <a href="{% url 'user_management' %}" class="sidebar-link {% if request.resolver_match.url_name == 'user_management' or request.resolver_match.url_name == 'user_create' or request.resolver_match.url_name == 'user_edit' or request.resolver_match.url_name == 'user_toggle_active' or request.resolver_match.url_name == 'user_delete' or request.resolver_match.url_name == 'users_export_excel' or request.resolver_match.url_name == 'users_export_pdf' %}active{% endif %}">
       <i class="fa fa-users-gear w-5 text-center"></i> Guard &amp; Admin
+    </a>
+    <a href="{% url 'user_activity' %}" class="sidebar-link {% if request.resolver_match.url_name == 'user_activity' %}active{% endif %}">
+      <i class="fa fa-list-check w-5 text-center"></i> User Activity Logs
     </a>
     {% endif %}
 

@@ -1,12 +1,12 @@
 {% extends 'base.html' %}
-{% block title %}Snapshot Gallery{% endblock %}
-{% block breadcrumb %}Operations &raquo; Photos{% endblock %}
+{% block title %}Plate Snapshots{% endblock %}
+{% block breadcrumb %}Operations &raquo; Snapshots{% endblock %}
 
 {% block content %}
 <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between mb-6 gap-3">
   <div>
-    <h1 class="text-2xl font-bold text-slate-800">Scan Photos</h1>
-    <p class="text-slate-500 text-sm mt-0.5">Captured snapshots from gate IN/OUT scans.</p>
+    <h1 class="text-2xl font-bold text-slate-800">Plate Snapshots</h1>
+    <p class="text-slate-500 text-sm mt-0.5">Captured plate evidence from gate IN/OUT scans.</p>
   </div>
 </div>
 
@@ -42,9 +42,9 @@
       <input type="date" name="date_to" value="{{ date_to_q|default:'' }}" class="input input-bordered input-sm bg-white">
     </div>
     <button type="submit" class="btn btn-sm bg-blue-600 hover:bg-blue-700 border-0 text-white">
-      <i class="fa fa-filter mr-1"></i> Filter
+      <i class="fa fa-magnifying-glass mr-1"></i> Search
     </button>
-    <a href="{% url 'snapshot_gallery' %}" class="btn btn-ghost btn-sm text-slate-500">Clear</a>
+    <a href="{% url 'snapshot_gallery' %}" class="btn btn-ghost btn-sm text-slate-500 whitespace-nowrap">Clear Search Filter</a>
   </form>
 </div>
 
@@ -52,16 +52,30 @@
 <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
   {% for log in snapshots %}
     <div class="page-card overflow-hidden">
-      <a href="{{ log.snapshot.url }}" target="_blank" class="block bg-slate-100">
-        <img src="{{ log.snapshot.url }}" alt="Snapshot {{ log.plate_number }}" class="w-full h-48 object-cover">
-      </a>
+      <button type="button" data-media-preview data-preview-type="image"
+              data-preview-url="{{ log.snapshot.url }}"
+              data-preview-title="Plate snapshot — {{ log.plate_number }}"
+              class="block w-full bg-slate-100">
+        <img src="{{ log.snapshot.url }}" alt="Snapshot {{ log.plate_number }}" class="w-full h-48 object-contain">
+      </button>
       <div class="p-4 space-y-1">
         <p class="font-mono font-semibold text-slate-800">{{ log.plate_number }}</p>
         <p class="text-xs text-slate-500">{{ log.get_entry_type_display }} • {{ log.get_status_display }} • {{ log.get_camera_role_display }}</p>
         <p class="text-xs text-slate-400">{{ log.local_time|date:"M d, Y h:i:s A" }}</p>
-        <a href="{{ log.snapshot.url }}" target="_blank" class="inline-flex items-center gap-1 text-xs text-blue-600 hover:text-blue-700 mt-2">
-          <i class="fa fa-up-right-from-square text-[10px]"></i> Open Full Image
-        </a>
+        <button type="button" data-media-preview data-preview-type="image"
+                data-preview-url="{{ log.snapshot.url }}"
+                data-preview-title="Plate snapshot — {{ log.plate_number }}"
+                class="inline-flex items-center gap-1 text-xs text-blue-600 hover:text-blue-700 mt-2">
+          <i class="fa fa-magnifying-glass-plus text-[10px]"></i> View Full Image
+        </button>
+        <form method="post" action="{% url 'snapshot_archive' log.pk %}" class="mt-2"
+              onsubmit="return confirm('Archive this snapshot and its associated gate log?');">
+          {% csrf_token %}
+          <input type="hidden" name="next" value="{{ request.get_full_path }}">
+          <button type="submit" class="btn btn-xs bg-amber-100 hover:bg-amber-200 border-0 text-amber-800">
+            <i class="fa fa-box-archive mr-1"></i> Archive
+          </button>
+        </form>
       </div>
     </div>
   {% endfor %}
@@ -88,4 +102,5 @@
     </div>
   </div>
 {% endif %}
+{% include 'logs/partials/media_preview_modal.html' %}
 {% endblock %}
